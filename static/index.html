@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AaharSaathi (आहार साथी) — Voice-First Indian Nutrition Care & Coaching</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">🌿</div>
+      <div>
+        <div class="brand-title">AaharSaathi <span class="brand-indic">आहार साथी</span></div>
+        <div class="brand-sub">Multilingual Nutrition Care • Sarvam Year-End Hackathon</div>
+      </div>
+    </div>
+
+    <nav class="persona-switcher" aria-label="Workspace mode">
+      <button class="persona-btn active" data-mode="guardian" id="btnModeGuardian">👨‍👩‍👦 Family Guardian</button>
+      <button class="persona-btn" data-mode="trainer" id="btnModeTrainer">🏋️ Fitness Trainer</button>
+      <button class="persona-btn" data-mode="member" id="btnModeMember">🎙️ Member Check-In</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button class="sarvam-pill" id="btnOpenTelemetry" title="View live Sarvam AI API calls & latency">
+        <span class="pulse-dot"></span>
+        <span id="telemetryPillText">⚡ 6 Sarvam APIs</span>
+      </button>
+      <button class="btn btn-sm btn-primary" id="btnOpenAddMember">+ Add Member</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Overseer Command Center (Guardian / Trainer) -->
+    <section id="overseerView"></section>
+
+    <!-- Member Check-In Studio (Voice + Photo + Chat + Nudges + Challenges) -->
+    <section id="memberView" class="hidden"></section>
+  </main>
+
+  <!-- Sarvam Telemetry Drawer -->
+  <div class="overlay" id="telemetryOverlay" role="dialog" aria-label="Sarvam API Telemetry">
+    <div class="drawer">
+      <div class="section-header">
+        <div>
+          <h2>⚡ Live Sarvam AI Stack</h2>
+          <p class="muted">Real-time calls across all 6 integrated Sarvam products.</p>
+        </div>
+        <button class="btn btn-sm" id="btnCloseTelemetry">Close</button>
+      </div>
+      <div id="telemetryContent"><p class="muted">Loading telemetry…</p></div>
+    </div>
+  </div>
+
+  <!-- Add Member Modal -->
+  <div class="modal-overlay" id="addMemberOverlay" role="dialog" aria-label="Add new member">
+    <div class="modal">
+      <div class="section-header">
+        <h2>Add Family Member or Client</h2>
+        <button class="btn btn-sm" id="btnCloseAddMember">✕</button>
+      </div>
+      <form id="addMemberForm">
+        <div class="two-col">
+          <div class="form-group">
+            <label for="mName">Name *</label>
+            <input id="mName" class="form-control" required placeholder="e.g., Dadi (Kamla)" />
+          </div>
+          <div class="form-group">
+            <label for="mRole">Relationship / Role</label>
+            <input id="mRole" class="form-control" placeholder="e.g., Grandmother • 72" />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="mAge">Age</label>
+            <input id="mAge" type="number" class="form-control" value="32" min="3" max="110" />
+          </div>
+          <div class="form-group">
+            <label for="mLang">Preferred Language</label>
+            <select id="mLang" class="form-control"></select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="mDiet">Diet Type</label>
+            <select id="mDiet" class="form-control">
+              <option>Vegetarian</option>
+              <option>Eggetarian</option>
+              <option>Non-Vegetarian</option>
+              <option>Vegan</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="mEmoji">Avatar Emoji</label>
+            <input id="mEmoji" class="form-control" value="🙂" maxlength="4" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="mConditions">Health Conditions / Notes</label>
+          <input id="mConditions" class="form-control" placeholder="e.g., Pre-diabetes, knee pain, marathon training" />
+        </div>
+        <div class="form-group">
+          <label for="mGoal">Primary Goal</label>
+          <input id="mGoal" class="form-control" placeholder="e.g., Hit 95g protein & steady evening sugar" />
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="mCalories">Calorie Target</label>
+            <input id="mCalories" type="number" class="form-control" value="1950" />
+          </div>
+          <div class="form-group">
+            <label for="mProtein">Protein Target (g)</label>
+            <input id="mProtein" type="number" class="form-control" value="85" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
+          <button type="button" class="btn" id="btnCancelAddMember">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Member</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/static/audio.js"></script>
+  <script src="/static/visualizations.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
