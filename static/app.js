@@ -1,1209 +1,1305 @@
 /**
- * AaharSaathi Frontend Application Controller
- * Dual-persona overseer dashboards (Family Guardian & Fitness Trainer) + Member Check-In Studio.
+ * AaharSaathi v2 — "Kitchen Notebook" UI controller
+ * Principles: one question per screen · plain language · inline analogies ·
+ * 3-state color semantics · ink primary actions · progressive disclosure.
  */
+
+const V = window.AaharViz;
+const A = window.AaharAudio;
+const esc = V.esc;
 
 const state = {
   mode: "guardian", // 'guardian' | 'trainer' | 'member'
   bootstrap: null,
-  selectedCircleId: null,
-  selectedMemberId: null,
+  circleId: null,
+  drawerMemberId: null,
+  drawerDetail: null,
+  memberId: null,
   memberDetail: null,
-  activeTab: "overview", // 'overview' | 'analogies' | 'prism' | 'engage'
   sliderDays: 7,
-  briefCache: {}, // circleId -> text
-  busy: false,
+  openComposerMemberId: null,
+  composerDrafts: {}, // memberId -> string
+  sentInline: {}, // memberId -> { translated_text, audio_b64, target_lang }
+  briefs: {}, // circleId -> string
+  showBrief: {}, // circleId -> bool
+  thinking: false,
   recording: false,
+  recentWin: null, // { xp, streak, alert, mealName }
+  speakRegistry: new Map(), // key -> { text, lang, audio_b64 }
 };
 
-function esc(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+function registerSpeech(key, text, lang, audio_b64 = null) {
+  state.speakRegistry.set(key, { text, lang, audio_b64 });
+  return key;
 }
 
-function toast(msg, type = "info") {
-  const c = document.getElementById("toastContainer");
+function toast(msg, bad = false) {
+  const host = document.getElementById("toasts");
   const el = document.createElement("div");
-  el.className = `toast ${type}`;
+  el.className = `toast${bad ? " bad" : ""}`;
   el.textContent = msg;
-  c.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
+  host.appendChild(el);
+  setTimeout(() => el.remove(), 3800);
 }
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.detail || `Request failed (${res.status})`);
-  }
+  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
   return data;
 }
 
-function langBadge(code) {
-  const map = {
-    "en-IN": "EN",
-    "hi-IN": "हिन्दी",
-    "ta-IN": "தமிழ்",
-    "te-IN": "తెలుగు",
-    "kn-IN": "ಕನ್ನಡ",
-    "ml-IN": "മലയാളം",
-    "mr-IN": "मराठी",
-    "bn-IN": "বাংলা",
-    "gu-IN": "ગુજરાતી",
-    "pa-IN": "ਪੰਜਾਬੀ",
-    "od-IN": "ଓଡ଼ିଆ",
-  };
-  return map[code] || code;
+function timeGreeting() {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
 }
 
-function riskChip(prism) {
-  if (!prism) return `<span class="pill">No scan</span>`;
-  const rc = prism.risk_category || "balanced";
-  const pct = Math.round((prism.immediate_concern || 0) * 100);
-  if (rc === "balanced" && pct < 45) return `<span class="pill pill-ok">✓ Balanced (${pct}%)</span>`;
-  if (pct >= 55 || prism.urgency_score >= 2.2) return `<span class="pill pill-danger">⚠ ${esc(rc.replace(/_/g, " "))} (${pct}%)</span>`;
-  return `<span class="pill pill-amber">${esc(rc.replace(/_/g, " "))} (${pct}%)</span>`;
+function listNames(names) {
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-// ─── Bootstrap & Navigation ────────────────────────────────────────────────
+function dedupeAlertsByMember(alerts) {
+  const seen = new Set();
+  const out = [];
+  for (const a of alerts) {
+    if (seen.has(a.member_id)) continue;
+    seen.add(a.member_id);
+    out.push(a);
+  }
+  return out;
+}
 
-async function loadBootstrap(preserveSelection = true) {
+function currentCircle() {
+  if (!state.bootstrap) return null;
+  return state.bootstrap.circles.find((c) => c.id === state.circleId) || state.bootstrap.circles[0] || null;
+}
+
+// ─── Bootstrap & Mode Switching ─────────────────────────────────────────────
+
+async function loadBootstrap(keepSelection = true) {
   const data = await api("/api/bootstrap");
   state.bootstrap = data;
 
-  const pill = document.getElementById("telemetryPillText");
   const ts = data.telemetry_summary || {};
-  pill.textContent = `⚡ ${Math.max(ts.products_used || 0, 6)} Sarvam APIs · ${ts.total_calls || 0} calls`;
-
-  // Populate language dropdown inside Add Member modal
-  const mLang = document.getElementById("mLang");
-  if (mLang && mLang.options.length === 0) {
-    Object.entries(data.languages || {}).forEach(([code, meta]) => {
-      const opt = document.createElement("option");
-      opt.value = code;
-      opt.textContent = `${meta.name} (${meta.native})`;
-      mLang.appendChild(opt);
-    });
+  const telText = document.getElementById("telText");
+  if (telText) {
+    const calls = ts.total_calls || 0;
+    telText.textContent = `Powered by Sarvam AI · 6 models${calls ? ` · ${calls} live calls` : ""}`;
   }
 
-  if (!preserveSelection || !state.selectedCircleId) {
-    const c = data.circles.find((x) => x.persona_type === (state.mode === "trainer" ? "trainer" : "guardian")) || data.circles[0];
-    state.selectedCircleId = c ? c.id : null;
+  if (!keepSelection || !state.circleId) {
+    const targetType = state.mode === "trainer" ? "trainer" : "guardian";
+    const c = data.circles.find((x) => x.persona_type === targetType) || data.circles[0];
+    state.circleId = c ? c.id : null;
   }
 
-  const circleMembers = data.members.filter((m) => m.circle_id === state.selectedCircleId);
-  if (!preserveSelection || !state.selectedMemberId || !data.members.some((m) => m.id === state.selectedMemberId)) {
-    state.selectedMemberId = circleMembers[0]?.id || data.members[0]?.id || null;
+  const circleMembers = data.members.filter((m) => m.circle_id === state.circleId);
+  if (!keepSelection || !state.memberId || !data.members.some((m) => m.id === state.memberId)) {
+    state.memberId = circleMembers[0]?.id || data.members[0]?.id || null;
   }
 
-  if (state.selectedMemberId) {
-    await loadMemberDetail(state.selectedMemberId, false);
+  if (state.mode === "member" && state.memberId) {
+    state.memberDetail = await api(`/api/members/${state.memberId}`);
   }
+  if (state.drawerMemberId) {
+    state.drawerDetail = await api(`/api/members/${state.drawerMemberId}`);
+  }
+
   render();
+  if (state.drawerMemberId) renderDrawer();
 }
 
-async function loadMemberDetail(memberId, shouldRender = true) {
-  state.selectedMemberId = memberId;
-  state.memberDetail = await api(`/api/members/${memberId}`);
-  state.sliderDays = state.memberDetail.streak_days || 7;
-  if (shouldRender) render();
-}
-
-function switchMode(mode) {
+async function switchMode(mode) {
   state.mode = mode;
-  document.querySelectorAll(".persona-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.mode === mode);
+  document.body.classList.toggle("member-mode", mode === "member");
+  document.querySelectorAll(".seg button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.mode === mode);
   });
 
+  closeDrawer();
+
   if (mode === "guardian" || mode === "trainer") {
-    const circle = state.bootstrap.circles.find((c) => c.persona_type === mode);
-    if (circle) {
-      state.selectedCircleId = circle.id;
-      const firstMember = state.bootstrap.members.find((m) => m.circle_id === circle.id);
-      if (firstMember) {
-        loadMemberDetail(firstMember.id, true);
-        return;
-      }
-    }
+    const c = state.bootstrap?.circles.find((x) => x.persona_type === mode);
+    if (c) state.circleId = c.id;
+    render();
+    return;
+  }
+
+  // Member app
+  if (!state.memberId && state.bootstrap?.members?.length) {
+    const circleMembers = state.bootstrap.members.filter((m) => m.circle_id === state.circleId);
+    state.memberId = circleMembers[0]?.id || state.bootstrap.members[0].id;
+  }
+  if (state.memberId) {
+    state.recentWin = null;
+    state.memberDetail = await api(`/api/members/${state.memberId}`);
   }
   render();
 }
 
 function render() {
-  const overseer = document.getElementById("overseerView");
-  const memberV = document.getElementById("memberView");
-  if (!state.bootstrap) return;
-
+  const root = document.getElementById("root");
+  if (!state.bootstrap || !root) return;
   if (state.mode === "member") {
-    overseer.classList.add("hidden");
-    memberV.classList.remove("hidden");
-    renderMemberStudio(memberV);
+    renderMemberApp(root);
   } else {
-    memberV.classList.add("hidden");
-    overseer.classList.remove("hidden");
-    renderOverseerView(overseer);
+    renderOverseer(root);
   }
 }
 
-// ─── Overseer Command Center (Guardian & Trainer) ──────────────────────────
+// ─── Guardian / Coach "Today" Screen ────────────────────────────────────────
 
-function renderOverseerView(root) {
-  const circle = state.bootstrap.circles.find((c) => c.id === state.selectedCircleId) || state.bootstrap.circles[0];
+function renderOverseer(root) {
+  const circle = currentCircle();
   if (!circle) return;
   const members = state.bootstrap.members.filter((m) => m.circle_id === circle.id);
-  const alerts = state.bootstrap.active_alerts.filter((a) => a.circle_id === circle.id);
-  const avgStreak = members.length ? Math.round(members.reduce((s, m) => s + m.streak_days, 0) / members.length) : 0;
-  const totalXP = members.reduce((s, m) => s + m.xp, 0);
-  const avgPrecision = members.length ? Math.round(members.reduce((s, m) => s + m.precision_avg, 0) / members.length) : 0;
-  const brief = state.briefCache[circle.id];
+  const rawAlerts = state.bootstrap.active_alerts.filter((a) => a.circle_id === circle.id);
+  const alerts = dedupeAlertsByMember(rawAlerts);
+  const alertIds = new Set(alerts.map((a) => a.member_id));
 
-  const alertsHTML = alerts.length
-    ? `<div class="alerts-stack">
-        ${alerts
-          .map(
-            (a) => `
-          <div class="alert-banner">
-            <div class="alert-body">
-              <div class="alert-badge-row">
-                <span class="pill pill-danger">🚨 PRISM ${esc(a.severity.toUpperCase())} ALERT</span>
-                <span class="pill">${esc(a.risk_label)}</span>
-                <span class="pill">Concern: ${Math.round(a.concern_prob * 100)}%</span>
-                <span class="pill">Urgency: ${Number(a.urgency_score).toFixed(2)}/4</span>
-                <span class="pill pill-blue">${esc(langBadge(a.member_lang))}</span>
+  const overseerName = circle.overseer_name || "";
+  const overseerFirst = overseerName.startsWith("Coach ")
+    ? overseerName.split(" ").slice(0, 2).join(" ")
+    : overseerName.split(" ")[0];
+  const needsNames = alerts.map((a) => V.firstName(a.member_name));
+  const okNames = members.filter((m) => !alertIds.has(m.id)).map((m) => V.firstName(m.name));
+
+  let summaryHTML = "";
+  if (needsNames.length > 0 && okNames.length > 0) {
+    summaryHTML = `<strong>${esc(listNames(needsNames))}</strong> <span class="alert-word">need${needsNames.length === 1 ? "s" : ""} a check-in</span>. ${esc(listNames(okNames))} ${okNames.length === 1 ? "is" : "are"} on track.`;
+  } else if (needsNames.length > 0) {
+    summaryHTML = `<strong>${esc(listNames(needsNames))}</strong> <span class="alert-word">need${needsNames.length === 1 ? "s" : ""} a check-in</span> today.`;
+  } else {
+    summaryHTML = `Everyone is on track today. ${members.length ? "Nice steady rhythm across the circle." : ""}`;
+  }
+
+  const briefText = state.briefs[circle.id];
+  const briefVisible = state.showBrief[circle.id] && briefText;
+
+  // Needs you cards (at most 1 per person)
+  const attnHTML = alerts.length
+    ? alerts
+        .map((a) => {
+          const m = members.find((x) => x.id === a.member_id) || { id: a.member_id, name: a.member_name, avatar_bg: "#FCEBE4", lang_code: a.member_lang, today_totals: {}, targets: {} };
+          const exp = V.explainAlert(a, m);
+          const composerOpen = state.openComposerMemberId === m.id;
+          const draftText = state.composerDrafts[m.id] ?? exp.message;
+          const sent = state.sentInline[m.id];
+          const sentKey = sent ? registerSpeech(`inline-${m.id}`, sent.translated_text, sent.target_lang, sent.audio_b64) : null;
+          const langLbl = V.langLabel(m.lang_code);
+
+          return `
+            <article class="attn" data-member="${m.id}">
+              ${V.avatar(m)}
+              <div>
+                <div class="attn-who">
+                  <b>${esc(a.member_name)}</b>
+                  <span class="lang">${esc(langLbl)}</span>
+                  <span class="status alert">Needs you</span>
+                </div>
+                <p class="attn-head">${esc(exp.head)}</p>
+                <p class="attn-analogy">${esc(exp.analogy)}</p>
+                <details class="why">
+                  <summary>${V.icon("chev", "sm")} Why was this flagged?</summary>
+                  <div class="why-body">
+                    ${V.prismBars(m.last_prism || { immediate_concern: a.concern_prob, urgency_score: a.urgency_score, risk_category: a.risk_category, risk_probabilities: a.probabilities })}
+                  </div>
+                </details>
               </div>
-              <h4>${esc(a.member_avatar)} ${esc(a.summary)}</h4>
-              <p class="muted" style="margin-top:4px;color:#7C2D12;"><strong>Recommended action:</strong> ${esc(a.recommended_action)}</p>
-            </div>
-            <div class="alert-actions">
-              <button class="btn btn-sm btn-warm" onclick="openMemberTab(${a.member_id}, 'engage')">🎙️ Send Voice Nudge</button>
-              <button class="btn btn-sm" onclick="openMemberTab(${a.member_id}, 'prism')">💊 Supplements</button>
-              <button class="btn btn-sm" onclick="setAlertStatus(${a.id}, 'resolved')">✓ Resolve</button>
-            </div>
-          </div>`
-          )
-          .join("")}
-      </div>`
-    : `<div class="card" style="background:#F0FDFA;border-color:#99F6E4;margin-bottom:18px;padding:14px 18px;">
-        <strong>✓ All clear across ${esc(circle.name)}</strong> — No active immediate-concern alerts from Sarvam Prism right now.
-      </div>`;
+              <div class="attn-actions">
+                <button class="btn primary" data-act="toggle-composer" data-member="${m.id}">
+                  ${V.icon("mic", "sm")} Send voice note in ${esc(langLbl)}
+                </button>
+                <div style="display:flex;gap:6px;justify-content:space-between;">
+                  <button class="btn ghost sm" data-act="open-drawer" data-member="${m.id}">View details</button>
+                  <button class="btn ghost sm" data-act="resolve-alert" data-alert="${a.id}">${V.icon("check", "sm")} Done</button>
+                </div>
+              </div>
+              ${
+                composerOpen
+                  ? `
+                <div class="composer-inline">
+                  <label class="f" for="inlineTxt-${m.id}">Write in English — translated to ${esc(langLbl)} and spoken warmly</label>
+                  <textarea id="inlineTxt-${m.id}" rows="3" data-draft-member="${m.id}">${esc(draftText)}</textarea>
+                  <div class="composer-row">
+                    <label class="small muted" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                      <input type="checkbox" id="inlineVoice-${m.id}" checked /> Include spoken voice note
+                    </label>
+                    <div style="display:flex;gap:8px;">
+                      <button class="btn ghost sm" data-act="toggle-composer" data-member="${m.id}">Cancel</button>
+                      <button class="btn primary sm" data-act="send-inline-nudge" data-circle="${circle.id}" data-member="${m.id}">
+                        ${V.icon("send", "sm")} Translate & send
+                      </button>
+                    </div>
+                  </div>
+                  ${
+                    sent
+                      ? `
+                    <div class="sent">
+                      <button class="btn icon sm" data-act="play-speech" data-key="${sentKey}" title="Play voice note">${V.icon("play", "sm")}</button>
+                      <div>
+                        <div class="tiny faint" style="font-weight:600;">Sent in ${esc(V.langLabel(sent.target_lang))}</div>
+                        <p>${esc(sent.translated_text)}</p>
+                      </div>
+                    </div>`
+                      : ""
+                  }
+                </div>`
+                  : ""
+              }
+            </article>`;
+        })
+        .join("")
+    : `<div class="allclear">${V.icon("check")} Everything looks calm and steady today. No one needs urgent attention.</div>`;
 
-  const rosterHTML = members
+  // Everyone list
+  const peopleRows = members
     .map((m) => {
-      const calPct = Math.min(100, Math.round((m.today_totals.calories / Math.max(m.targets.calories, 1)) * 100));
-      const protPct = Math.min(100, Math.round((m.today_totals.protein_g / Math.max(m.targets.protein_g, 1)) * 100));
-      const sugPct = Math.min(100, Math.round((m.today_totals.sugar_g / Math.max(m.targets.sugar_g, 1)) * 100));
-      const sugOver = m.today_totals.sugar_g > m.targets.sugar_g;
-      const isSelected = m.id === state.selectedMemberId;
-
+      const st = V.statusOf(m, alerts);
+      const t = m.today_totals || {};
+      const g = m.targets || {};
+      const sugOver = (t.sugar_g || 0) > (g.sugar_g || 999);
       return `
-      <div class="member-card ${isSelected ? "selected" : ""}" onclick="selectMember(${m.id})">
-        <div class="member-head">
-          <div class="avatar" style="background:${esc(m.avatar_bg)}">${esc(m.avatar_emoji)}</div>
-          <div class="member-title">
-            <h3>${esc(m.name)}</h3>
-            <p>${esc(m.role_label)} · ${esc(m.diet_type)}</p>
+        <button class="person" data-act="open-drawer" data-member="${m.id}">
+          <div class="person-id">
+            ${V.avatar(m)}
+            <div style="min-width:0;">
+              <b>${esc(m.name)}</b>
+              <span>${esc(V.langLabel(m.lang_code))} · ${esc(m.last_meal_name || "No meals yet")}</span>
+            </div>
           </div>
-          <span class="pill pill-blue">${esc(langBadge(m.lang_code))}</span>
-        </div>
-
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${riskChip(m.last_prism)}
-          <span class="pill pill-amber">🔥 ${m.streak_days}d (${esc(m.rarity?.odds_label || "")})</span>
-          <span class="pill">🎯 ~${m.precision_avg}% exact</span>
-        </div>
-
-        <div class="mini-bars">
-          <div class="mini-bar-row">
-            <span>Calories</span>
-            <div class="mini-track"><div class="mini-fill" style="width:${calPct}%;background:#0F766E"></div></div>
-            <span style="text-align:right;font-weight:700">${Math.round(m.today_totals.calories)}/${m.targets.calories}</span>
-          </div>
-          <div class="mini-bar-row">
-            <span>Protein</span>
-            <div class="mini-track"><div class="mini-fill" style="width:${protPct}%;background:#2563EB"></div></div>
-            <span style="text-align:right;font-weight:700">${Math.round(m.today_totals.protein_g)}/${m.targets.protein_g}g</span>
-          </div>
-          <div class="mini-bar-row">
-            <span>Sugar</span>
-            <div class="mini-track"><div class="mini-fill" style="width:${sugPct}%;background:${sugOver ? "#DC2626" : "#E07A5F"}"></div></div>
-            <span style="text-align:right;font-weight:700;color:${sugOver ? "#DC2626" : "inherit"}">${Math.round(m.today_totals.sugar_g)}/${m.targets.sugar_g}g</span>
-          </div>
-        </div>
-
-        <div class="member-foot">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65%;">Last: ${esc(m.last_meal_name)}</span>
-          <button class="btn btn-sm" onclick="event.stopPropagation(); jumpToMemberStudio(${m.id})">🎙️ Check-In</button>
-        </div>
-      </div>`;
+          <span class="status ${st.key}">${st.label}</span>
+          ${V.miniMeter("Calories", t.calories, g.calories, "")}
+          ${V.miniMeter("Protein", t.protein_g, g.protein_g, "protein")}
+          ${V.miniMeter("Sugar", t.sugar_g, g.sugar_g, sugOver ? "alert" : "watch")}
+          <span class="streak">${V.icon("flame", "sm")} ${m.streak_days}d</span>
+          <span class="chev faint">${V.icon("chev", "sm")}</span>
+        </button>`;
     })
     .join("");
 
-  const leaderboardHTML = [...members]
-    .sort((a, b) => b.xp - a.xp)
-    .map(
-      (m, idx) => `
-      <div class="leaderboard-row">
-        <div class="lb-left">
-          <div class="rank-num">${idx + 1}</div>
-          <span style="font-size:20px">${esc(m.avatar_emoji)}</span>
-          <div>
-            <strong>${esc(m.name)}</strong>
-            <div class="muted" style="font-size:11px;">Lvl ${m.level} · ${(m.badges || []).slice(0, 3).map((b) => esc(b)).join(" · ") || "Getting started"}</div>
-          </div>
+  // Weekly Standing — COACH MODE ONLY (never rank family members against each other!)
+  const standingHTML =
+    circle.persona_type === "trainer"
+      ? `
+      <section class="section">
+        <div class="section-h">
+          <h2>Weekly standing</h2>
+          <span class="small faint">Consistency & logged meals</span>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <span class="pill pill-amber">🔥 ${m.streak_days}d</span>
-          <span class="pill pill-ok">⭐ ${m.xp} XP</span>
+        <div class="people">
+          ${[...members]
+            .sort((a, b) => b.xp - a.xp)
+            .map(
+              (m, idx) => `
+            <div class="rank">
+              <span class="rank-n">${idx + 1}</span>
+              <div class="person-id">
+                ${V.avatar(m, "sm")}
+                <div><b>${esc(m.name)}</b><span class="small muted">${esc(m.role_label)}</span></div>
+              </div>
+              <span class="streak">${V.icon("flame", "sm")} ${m.streak_days}d</span>
+              <span class="small muted" style="font-variant-numeric:tabular-nums;min-width:68px;text-align:right;">${V.fmt(m.xp)} pts</span>
+            </div>`
+            )
+            .join("")}
         </div>
-      </div>`
-    )
-    .join("");
+      </section>`
+      : "";
 
   root.innerHTML = `
-    <div class="hero-strip">
-      <div>
-        <h1>${circle.persona_type === "guardian" ? "👨‍👩‍👦" : "🏋️"} ${esc(circle.name)}</h1>
-        <p class="hero-meta">Overseen by <strong>${esc(circle.overseer_name)}</strong> (${esc(circle.overseer_role)}) · ${esc(circle.tagline)}</p>
-      </div>
-      <div class="hero-stats">
-        <div class="stat-chip"><strong>${alerts.length}</strong><span>Active Alerts</span></div>
-        <div class="stat-chip"><strong>${avgStreak}d</strong><span>Avg Streak</span></div>
-        <div class="stat-chip"><strong>~${avgPrecision}%</strong><span>Precision</span></div>
-        <div class="stat-chip"><strong>${totalXP.toLocaleString()}</strong><span>Circle XP</span></div>
-      </div>
-    </div>
+    <div class="page">
+      <div class="eyebrow">${esc(circle.name)}</div>
+      <h1 class="greeting">${timeGreeting()}, ${esc(overseerFirst)}.</h1>
+      <p class="summary">${summaryHTML}</p>
 
-    ${alertsHTML}
-
-    <div class="brief-box">
-      <div class="section-header" style="margin-bottom:0;">
-        <div>
-          <strong>✨ Daily AI Care Brief</strong>
-          <span class="muted"> · Synthesized by Sarvam 105B</span>
-        </div>
-        <button class="btn btn-sm btn-primary" id="btnGenBrief" onclick="generateBrief(${circle.id})">
-          ${brief ? "↻ Refresh Brief" : "Generate Today's Care Brief"}
+      <div class="brief">
+        <button class="btn sm" data-act="toggle-brief" data-circle="${circle.id}">
+          ${V.icon("spark", "sm")} ${briefVisible ? "Hide brief" : briefText ? "Show brief" : "Read today's summary"}
         </button>
       </div>
-      ${brief ? `<div class="brief-text">${esc(brief)}</div>` : `<p class="muted" style="margin-top:6px;">Click to get a concise summary of everyone's macros, active Prism alerts, and your #1 priority action today.</p>`}
-    </div>
+      ${briefVisible ? `<div class="brief-out">${esc(briefText)}</div>` : ""}
 
-    <div class="roster-grid">${rosterHTML}</div>
-
-    <div class="card" style="margin-bottom:20px;">
-      <div class="section-header">
-        <h3>🏆 Circle Leaderboard & Gamification</h3>
-        <span class="muted">XP from exact ingredients (+45), ballpark logs (+30), photos (+10), voice (+5), & cheers (+5)</span>
-      </div>
-      ${leaderboardHTML}
-    </div>
-
-    <div class="card deep-dive" id="deepDiveCard">${renderDeepDiveHTML()}</div>
-  `;
-
-  bindAnalogySlider();
-}
-
-function renderDeepDiveHTML() {
-  const m = state.memberDetail;
-  if (!m) return `<p class="muted">Select a member card above to view trends, analogies, Prism risk triage, supplements, and voice nudges.</p>`;
-
-  const tabContent =
-    state.activeTab === "overview"
-      ? renderTabOverview(m)
-      : state.activeTab === "analogies"
-        ? renderTabAnalogies(m)
-        : state.activeTab === "prism"
-          ? renderTabPrism(m)
-          : renderTabEngage(m);
-
-  return `
-    <div class="section-header">
-      <div style="display:flex;align-items:center;gap:12px;">
-        <div class="avatar" style="background:${esc(m.avatar_bg)};width:54px;height:54px;font-size:28px;">${esc(m.avatar_emoji)}</div>
-        <div>
-          <h2>${esc(m.name)} <span class="pill pill-blue">${esc(m.lang_name)}</span></h2>
-          <p class="muted">${esc(m.conditions || "No medical flags")} · Goal: ${esc(m.goal)}</p>
+      <section class="section">
+        <div class="section-h">
+          <h2>Needs you${alerts.length ? `<span class="count alert">${alerts.length}</span>` : ""}</h2>
+          ${alerts.length ? `<span class="small faint">One nudge is usually enough</span>` : ""}
         </div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <span class="pill pill-ok">Lvl ${m.level} · ${m.xp} XP</span>
-        <span class="pill pill-amber">🔥 ${m.streak_days}-day streak</span>
-        <button class="btn btn-sm btn-primary" onclick="jumpToMemberStudio(${m.id})">🎙️ Open Member Studio</button>
-      </div>
-    </div>
+        ${attnHTML}
+      </section>
 
-    <div class="tabs">
-      <button class="tab-btn ${state.activeTab === "overview" ? "active" : ""}" onclick="setTab('overview')">📊 Overview & 7-Day Trends</button>
-      <button class="tab-btn ${state.activeTab === "analogies" ? "active" : ""}" onclick="setTab('analogies')">🎯 Visual Analogies Studio</button>
-      <button class="tab-btn ${state.activeTab === "prism" ? "active" : ""}" onclick="setTab('prism')">🚨 Prism Risk & Supplements</button>
-      <button class="tab-btn ${state.activeTab === "engage" ? "active" : ""}" onclick="setTab('engage')">💌 Voice Nudges & Challenges</button>
-    </div>
+      <section class="section">
+        <div class="section-h">
+          <h2>Everyone</h2>
+          <span class="small faint">Select anyone to see their day</span>
+        </div>
+        <div class="people">
+          <div class="people-head">
+            <span>Person</span>
+            <span>Today</span>
+            <span>Calories</span>
+            <span>Protein</span>
+            <span>Sugar</span>
+            <span>Streak</span>
+            <span></span>
+          </div>
+          ${peopleRows}
+        </div>
+      </section>
 
-    ${tabContent}
+      ${standingHTML}
+    </div>
   `;
 }
 
-function renderTabOverview(m) {
-  const mealsHTML = m.today_meals.length
+// ─── Right-Side Member Drawer ───────────────────────────────────────────────
+
+async function openDrawer(memberId) {
+  state.drawerMemberId = memberId;
+  document.getElementById("scrim").classList.add("open");
+  const drawer = document.getElementById("drawer");
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden", "false");
+  drawer.innerHTML = `
+    <div class="drawer-top">
+      <div style="flex:1;"><div class="skeleton" style="width:180px;height:24px;"></div></div>
+      <button class="btn icon sm" data-act="close-drawer" aria-label="Close">${V.icon("x", "sm")}</button>
+    </div>
+    <div class="drawer-body"><div class="block"><div class="skeleton" style="height:80px;"></div></div></div>`;
+
+  try {
+    state.drawerDetail = await api(`/api/members/${memberId}`);
+    state.sliderDays = state.drawerDetail.streak_days || 7;
+    if (state.drawerMemberId === memberId) renderDrawer();
+  } catch (e) {
+    toast(e.message, true);
+    closeDrawer();
+  }
+}
+
+function closeDrawer() {
+  state.drawerMemberId = null;
+  state.drawerDetail = null;
+  document.getElementById("scrim")?.classList.remove("open");
+  const drawer = document.getElementById("drawer");
+  if (drawer) {
+    drawer.classList.remove("open");
+    drawer.setAttribute("aria-hidden", "true");
+  }
+}
+
+function renderDrawer() {
+  const drawer = document.getElementById("drawer");
+  const m = state.drawerDetail;
+  if (!drawer || !m) return;
+
+  const circle = state.bootstrap?.circles.find((c) => c.id === m.circle_id) || currentCircle();
+  const alerts = state.bootstrap?.active_alerts || [];
+  const st = V.statusOf(m, alerts);
+  const langLbl = V.langLabel(m.lang_code);
+  const analogyText = m.last_analogy_quote || V.rarity(m.streak_days).story;
+  const analogyKey = registerSpeech(`drawer-analogy-${m.id}`, analogyText, m.lang_code);
+  const rar = V.rarity(state.sliderDays);
+
+  const waterGlasses = (m.water_ml / 250).toFixed(1).replace(/\.0$/, "");
+  const waterTargetGlasses = Math.max(1, Math.round((m.targets.water_ml || 2500) / 250));
+
+  const mealsHTML = (m.today_meals || []).length
     ? m.today_meals
-        .map(
-          (meal) => `
-        <div class="meal-row">
-          <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:220px;">
-            ${meal.photo_thumb_b64 ? `<img class="meal-thumb" src="data:image/jpeg;base64,${meal.photo_thumb_b64}" alt="Meal photo" />` : `<div class="avatar" style="background:var(--surface-soft);width:44px;height:44px;font-size:20px;">${meal.source === "voice" ? "🎙️" : meal.source === "photo" ? "📸" : "🍽️"}</div>`}
-            <div>
-              <strong>${esc(meal.meal_name)}</strong>
-              <span class="pill ${meal.precision_mode === "exact" ? "pill-ok" : "pill-amber"}" style="margin-left:6px;">
-                ${meal.precision_mode === "exact" ? "✓ Exact" : "≈ Ballpark"} ${meal.confidence_pct}%
-              </span>
-              <div class="muted" style="font-size:12px;margin-top:2px;">
-                ${Math.round(meal.totals.calories)} kcal · <strong>${meal.totals.protein_g}g P</strong> · ${meal.totals.carbs_g}g C · ${meal.totals.fat_g}g F · ${meal.totals.sugar_g}g sugar
-              </div>
-            </div>
-          </div>
-          <div class="cheer-row">
-            ${(meal.cheers || []).map((c) => `<span class="pill">${esc(c.emoji)} ${esc(c.by.split(" ")[0])}</span>`).join("")}
-            <button class="cheer-btn" title="Cheer +5 XP" onclick="sendCheer(${m.id}, ${meal.id}, '🔥')">🔥</button>
-            <button class="cheer-btn" title="Cheer +5 XP" onclick="sendCheer(${m.id}, ${meal.id}, '💚')">💚</button>
-            <button class="cheer-btn" title="Cheer +5 XP" onclick="sendCheer(${m.id}, ${meal.id}, '💧')">💧</button>
-            <button class="cheer-btn" title="Cheer +5 XP" onclick="sendCheer(${m.id}, ${meal.id}, '🥗')">🥗</button>
-          </div>
-        </div>`
-        )
-        .join("")
-    : `<p class="muted">No meals logged today yet. Open Member Check-In Studio to log via voice, text, or photo!</p>`;
-
-  const badgesHTML = (m.badges || [])
-    .map((b) => `<span class="pill pill-ok">🏅 ${esc(b)}</span>`)
-    .join(" ");
-
-  return `
-    ${window.AaharViz.renderMacroRings(m)}
-    ${window.AaharViz.render7DayChart(m.history_7d, m.targets)}
-    <div style="margin-bottom:14px;"><strong>Earned Badges:</strong> ${badgesHTML || `<span class="muted">Log your first meal to unlock badges!</span>`}</div>
-    <h3 style="margin-bottom:10px;">Today's Meals (${m.today_meals.length})</h3>
-    <div class="meal-list">${mealsHTML}</div>
-  `;
-}
-
-function renderTabAnalogies(m) {
-  const a = m.analogies || {};
-  return `
-    <div id="rarityVizWrap">${window.AaharViz.renderRarityLadderSVG(m.streak_days, state.sliderDays)}</div>
-    <div class="slider-row">
-      <label for="raritySlider" style="font-size:13px;font-weight:700;">🎚️ Interactive "What-If" Streak Slider:</label>
-      <input type="range" id="raritySlider" min="1" max="60" value="${state.sliderDays}" />
-      <strong id="sliderValLabel">${state.sliderDays} days</strong>
-    </div>
-    ${window.AaharViz.renderTangibleUnitsSVG(a)}
-    ${window.AaharViz.renderEffortAndProjection(a)}
-    <div class="ai-quote-box">
-      <div style="flex:1;min-width:240px;">
-        <div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">✨ SARVAM 105B HUMAN-SCALE ANALOGY</div>
-        <p style="font-size:14px;font-weight:600;" id="aiAnalogyText">"${esc(a.ai_quote || "")}"</p>
-      </div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-sm" onclick="speakText(${JSON.stringify(a.ai_quote || "").replace(/"/g, "&quot;")}, '${esc(m.lang_code)}')">🔊 Speak</button>
-        <button class="btn btn-sm btn-primary" onclick="refreshAnalogy(${m.id})">↻ Generate Fresh Analogy</button>
-      </div>
-    </div>
-  `;
-}
-
-function renderTabPrism(m) {
-  const supps = m.last_supplements || [];
-  const suppHTML = supps.length
-    ? `<div class="supp-grid">
-        ${supps
-          .map(
-            (s) => `
-          <div class="supp-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <strong>💊 ${esc(s.name)}</strong>
-              <span class="pill ${s.priority === "high" ? "pill-danger" : "pill-amber"}">${esc(s.priority || "medium")}</span>
-            </div>
-            <p style="font-size:13px;">${esc(s.why_needed)}</p>
-            <p style="font-size:12px;color:#0F766E;"><strong>🥗 Indian Food-First:</strong> ${esc(s.food_first_indian_option)}</p>
-            <p style="font-size:12px;" class="muted"><strong>⏰ Timing:</strong> ${esc(s.timing_tip)}</p>
-            <p style="font-size:11px;color:#B45309;"><strong>⚠ Note:</strong> ${esc(s.caution_note)}</p>
-          </div>`
-          )
-          .join("")}
-      </div>`
-    : `<p class="muted">Click <strong>"Analyze 7-Day Supplements"</strong> to generate tailored Indian food-first + supplement guidance for ${esc(m.name)}.</p>`;
-
-  return `
-    <div class="section-header">
-      <div>
-        <h3>Calibrated Risk Triage (Sarvam Prism <code>/v2/systemone</code>)</h3>
-        <p class="muted">Structured probability output — zero keyword hacks.</p>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-sm btn-warm" onclick="runPrismNow(${m.id})">↻ Run Live Prism Check</button>
-        <button class="btn btn-sm btn-primary" onclick="analyzeSupplementsNow(${m.id})">💊 Analyze 7-Day Supplements</button>
-      </div>
-    </div>
-    ${window.AaharViz.renderPrismRiskBars(m.last_prism)}
-    <h3 style="margin:18px 0 10px;">Food-First & Supplement Recommendations</h3>
-    ${suppHTML}
-    <div class="disclaimer">ℹ️ ${esc(m.medical_disclaimer)}</div>
-  `;
-}
-
-function renderTabEngage(m) {
-  const circle = state.bootstrap.circles.find((c) => c.id === m.circle_id);
-  const nudgesHTML = (m.nudges || []).length
-    ? m.nudges
-        .map(
-          (n) => `
-        <div class="nudge-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
-            <strong>${esc(n.sender_name)} → ${esc(langBadge(n.target_lang))}</strong>
-            <span class="pill">${esc(n.tone)}</span>
-          </div>
-          <p style="font-size:13px;" class="muted">${esc(n.original_text)}</p>
-          <p style="font-size:14px;font-weight:700;margin-top:4px;color:#0F766E;">${esc(n.translated_text)}</p>
-          <div style="margin-top:8px;">
-            ${n.audio_b64
-              ? `<button class="btn btn-sm" onclick="playSavedAudio(${n.id}, 'nudge')">🔊 Play Bulbul Voice Note</button>`
-              : `<button class="btn btn-sm" onclick="speakText(${JSON.stringify(n.translated_text).replace(/"/g, "&quot;")}, '${esc(n.target_lang)}')">🔊 Synthesize & Play (${esc(langBadge(n.target_lang))})</button>`}
-          </div>
-        </div>`
-        )
-        .join("")
-    : `<p class="muted">No care nudges sent yet. Send a warm multilingual voice note!</p>`;
-
-  const chalHTML = (m.challenges || []).length
-    ? m.challenges
-        .map((c) => {
-          const pct = Math.round((c.current_count / Math.max(c.target_count, 1)) * 100);
+        .map((meal) => {
+          const isExact = meal.precision_mode === "exact";
+          const cheersGiven = new Set((meal.cheers || []).map((c) => c.emoji));
           return `
-          <div class="challenge-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>${esc(c.title)}</strong>
-              <span class="pill ${c.status === "completed" ? "pill-ok" : "pill-amber"}">+${c.xp_reward} XP</span>
-            </div>
-            <p class="muted" style="font-size:12px;margin:4px 0;">${esc(c.description)}</p>
-            <div class="mini-bar-row" style="grid-template-columns:1fr 76px;">
-              <div class="mini-track"><div class="mini-fill" style="width:${pct}%;background:#0F766E"></div></div>
-              <span style="text-align:right;font-weight:700">${c.current_count}/${c.target_count}</span>
-            </div>
-          </div>`;
+            <div class="meal">
+              ${meal.photo_thumb_b64 ? `<img src="data:image/jpeg;base64,${meal.photo_thumb_b64}" alt="" />` : `<div class="meal-time">${esc(meal.meal_type)}</div>`}
+              <div class="meal-main">
+                <b>${esc(meal.meal_name)}<span class="tag ${isExact ? "exact" : "est"}">${isExact ? "Exact" : "Estimate"}</span></b>
+                <span>${V.fmt(meal.totals.calories)} kcal · ${V.r0(meal.totals.protein_g)} g protein · ${V.r0(meal.totals.sugar_g)} g sugar</span>
+              </div>
+              <div class="cheers">
+                ${["❤️", "👏", "💧"]
+                  .map(
+                    (em) =>
+                      `<button class="cheer ${cheersGiven.has(em) ? "given" : ""}" data-act="cheer" data-member="${m.id}" data-meal="${meal.id}" data-emoji="${em}" title="Send encouragement">${em}</button>`
+                  )
+                  .join("")}
+              </div>
+            </div>`;
         })
         .join("")
-    : `<p class="muted">No active challenges assigned.</p>`;
+    : `<p class="muted small">Nothing logged yet today.</p>`;
 
-  return `
-    <div class="two-col">
-      <div>
-        <h3 style="margin-bottom:8px;">🎙️ Multilingual Voice Care Nudge</h3>
-        <p class="muted" style="margin-bottom:10px;">Type in English — <strong>Mayura Translate</strong> converts it to <strong>${esc(m.lang_name)}</strong> and <strong>Bulbul TTS</strong> generates a warm voice message.</p>
-        <div class="form-group">
-          <label for="nudgeText">Message to ${esc(m.name)}</label>
-          <textarea id="nudgeText" class="form-control" rows="3" placeholder="e.g., Great job keeping your streak alive! Please take a gentle 15-minute walk after dinner and drink a glass of water."></textarea>
-        </div>
-        <div class="two-col" style="margin-bottom:10px;">
-          <div class="form-group" style="margin-bottom:0;">
-            <label for="nudgeTone">Tone</label>
-            <select id="nudgeTone" class="form-control">
-              <option value="warm">Warm & Caring</option>
-              <option value="motivating">Coach Motivating</option>
-              <option value="gentle-alert">Gentle Health Alert</option>
-            </select>
+  const supps = m.last_supplements || [];
+  const suppsHTML = supps.length
+    ? supps
+        .map(
+          (s) => `
+        <div class="supp">
+          <b>${esc(s.name)}</b>
+          <p>${esc(s.why_needed)}</p>
+          <p class="food">Food first: ${esc(s.food_first_indian_option)}</p>
+          ${s.timing_tip ? `<p class="tiny faint">${esc(s.timing_tip)}${s.caution_note ? ` · ${esc(s.caution_note)}` : ""}</p>` : ""}
+        </div>`
+        )
+        .join("")
+    : `<p class="muted small">No supplement suggestions generated yet. Use "Update plan" to tailor Indian food-first options to the last 7 days.</p>`;
+
+  const nudgesHTML = (m.nudges || [])
+    .slice(0, 4)
+    .map((n) => {
+      const k = registerSpeech(`dn-${n.id}`, n.translated_text, n.target_lang, n.audio_b64);
+      return `
+        <div class="msg">
+          <div class="orig">${esc(n.original_text)}</div>
+          <div class="trans">${esc(n.translated_text)}</div>
+          <div class="msg-foot">
+            <span class="tiny faint">${esc(n.sender_name)} · ${esc(V.langLabel(n.target_lang))}</span>
+            <button class="btn ghost sm" data-act="play-speech" data-key="${k}">${V.icon("play", "sm")} Play</button>
           </div>
-          <label style="display:flex;align-items:center;gap:8px;margin-top:24px;font-size:13px;font-weight:600;">
-            <input type="checkbox" id="nudgeVoice" checked /> Synthesize Bulbul voice audio
-          </label>
-        </div>
-        <button class="btn btn-primary" onclick="sendVoiceNudge(${m.circle_id}, ${m.id}, '${esc(circle?.overseer_name || "Guardian")}')">
-          🌐 Translate & Send Voice Nudge
-        </button>
+        </div>`;
+    })
+    .join("");
 
-        <h4 style="margin:18px 0 8px;">Recent Care Nudges</h4>
-        ${nudgesHTML}
+  const chalsHTML = (m.challenges || []).length
+    ? m.challenges
+        .map((c) => {
+          const pct = Math.min(100, Math.round((c.current_count / Math.max(c.target_count, 1)) * 100));
+          return `
+            <div class="chal">
+              <div class="chal-top"><b>${esc(c.title)}</b><span>${c.current_count}/${c.target_count}${c.status === "completed" ? " · Done" : ""}</span></div>
+              <div class="track"><div class="fill ${c.status === "completed" ? "ok" : ""}" style="width:${pct}%"></div></div>
+            </div>`;
+        })
+        .join("")
+    : `<p class="muted small">No goals assigned yet.</p>`;
+
+  drawer.innerHTML = `
+    <div class="drawer-top">
+      ${V.avatar(m, "lg")}
+      <div style="flex:1;min-width:0;">
+        <h2>${esc(m.name)}</h2>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px;">
+          <span class="status ${st.key}">${st.label}</span>
+          <span class="lang">${esc(langLbl)}</span>
+          <span class="small muted">${esc(m.diet_type)}</span>
+        </div>
+      </div>
+      <button class="btn sm" data-act="open-member-app" data-member="${m.id}">Open app</button>
+      <button class="btn icon sm" data-act="close-drawer" aria-label="Close">${V.icon("x", "sm")}</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="block">
+        <h3>In plain words <button class="btn ghost sm" data-act="refresh-analogy" data-member="${m.id}">${V.icon("refresh", "sm")} Refresh</button></h3>
+        <p class="headline">${esc(analogyText)}</p>
+        <button class="btn sm" data-act="play-speech" data-key="${analogyKey}">${V.icon("vol", "sm")} Read aloud in ${esc(langLbl)}</button>
       </div>
 
-      <div>
-        <h3 style="margin-bottom:8px;">🎯 Assign Gamified Micro-Challenge</h3>
-        <p class="muted" style="margin-bottom:10px;">Give ${esc(m.name)} an encouraging, bite-sized target with XP rewards.</p>
-        <div class="form-group">
-          <label for="chalTitle">Challenge Title</label>
-          <input id="chalTitle" class="form-control" placeholder="e.g., No sweet chai after 5 PM" />
-        </div>
-        <div class="form-group">
-          <label for="chalDesc">Quick Tip</label>
-          <input id="chalDesc" class="form-control" placeholder="Try warm jeera water or cinnamon tea instead." />
-        </div>
-        <div class="two-col">
-          <div class="form-group">
-            <label for="chalTarget">Target Days/Times</label>
-            <input id="chalTarget" type="number" class="form-control" value="3" min="1" max="30" />
-          </div>
-          <div class="form-group">
-            <label for="chalXP">XP Reward</label>
-            <input id="chalXP" type="number" class="form-control" value="100" min="20" max="500" />
-          </div>
-        </div>
-        <button class="btn btn-warm" onclick="createChallenge(${m.circle_id}, ${m.id})">+ Assign Micro-Challenge</button>
+      <div class="block">
+        <h3>Today <span class="faint small" style="text-transform:none;letter-spacing:0;font-weight:500;">${waterGlasses} of ${waterTargetGlasses} glasses of water</span></h3>
+        ${V.meters(m)}
+      </div>
 
-        <h4 style="margin:18px 0 8px;">Active & Completed Challenges</h4>
-        ${chalHTML}
+      <div class="block">
+        <h3>Meals today</h3>
+        ${mealsHTML}
+      </div>
+
+      <div class="block">
+        <h3>Consistency streak <span class="streak">${V.icon("flame", "sm")} ${m.streak_days} days</span></h3>
+        <div class="coins" id="drawerCoins">${V.coins(state.sliderDays)}</div>
+        <div class="odds" id="drawerOdds">${esc(rar.label)}</div>
+        <p class="odds-story" id="drawerOddsStory">${esc(rar.story)}</p>
+        <input type="range" id="drawerSlider" min="1" max="60" value="${state.sliderDays}" aria-label="Explore streak length" />
+        <div class="range-lbl"><span>1 day</span><span id="drawerSliderDays">What if ${state.sliderDays} days?</span><span>60 days</span></div>
+      </div>
+
+      <div class="block">
+        <h3>Last 7 days</h3>
+        ${V.barChart(m.history_7d || [], "calories", m.targets.calories || 2000, "Calories", " kcal")}
+        ${V.barChart(m.history_7d || [], "protein_g", m.targets.protein_g || 80, "Protein", " g")}
+      </div>
+
+      <div class="block">
+        <h3>Health check & food-first plan
+          <button class="btn ghost sm" data-act="run-prism" data-member="${m.id}">${V.icon("refresh", "sm")} Re-check</button>
+        </h3>
+        <details class="why" style="margin-top:0;margin-bottom:16px;">
+          <summary>${V.icon("chev", "sm")} See assessment breakdown</summary>
+          <div class="why-body">${V.prismBars(m.last_prism)}</div>
+        </details>
+        ${suppsHTML}
+        <div style="margin-top:14px;">
+          <button class="btn sm" data-act="refresh-supps" data-member="${m.id}">${V.icon("spark", "sm")} Update 7-day plan</button>
+        </div>
+        <p class="disclaimer">${esc(m.medical_disclaimer)}</p>
+      </div>
+
+      <div class="block">
+        <h3>Send a voice note</h3>
+        <textarea id="drawerNudgeTxt" class="field" rows="3" placeholder="Write in English — we'll translate it to ${esc(langLbl)} and read it warmly."></textarea>
+        <div class="composer-row">
+          <label class="small muted" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="drawerNudgeVoice" checked /> Speak it in ${esc(langLbl)}
+          </label>
+          <button class="btn primary sm" data-act="send-drawer-nudge" data-circle="${m.circle_id}" data-member="${m.id}" data-sender="${esc(circle?.overseer_name || "Guardian")}">
+            ${V.icon("send", "sm")} Send in ${esc(langLbl)}
+          </button>
+        </div>
+        ${nudgesHTML ? `<div style="margin-top:12px;">${nudgesHTML}</div>` : ""}
+      </div>
+
+      <div class="block">
+        <h3>Goals</h3>
+        ${chalsHTML}
+        <details class="why">
+          <summary>${V.icon("plus", "sm")} Assign a new goal</summary>
+          <div class="why-body">
+            <div class="form-grid">
+              <div class="full">
+                <label class="f" for="newChalTitle">Goal</label>
+                <input id="newChalTitle" class="field" placeholder="e.g., 15-minute walk after dinner" />
+              </div>
+              <div>
+                <label class="f" for="newChalTarget">Times to hit</label>
+                <input id="newChalTarget" type="number" class="field" value="3" min="1" max="30" />
+              </div>
+              <div>
+                <label class="f" for="newChalTip">Short tip (optional)</label>
+                <input id="newChalTip" class="field" placeholder="Keep shoes near the door" />
+              </div>
+            </div>
+            <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+              <button class="btn primary sm" data-act="add-challenge" data-circle="${m.circle_id}" data-member="${m.id}">Assign goal</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   `;
+
+  const slider = document.getElementById("drawerSlider");
+  if (slider) {
+    slider.oninput = () => {
+      state.sliderDays = Number(slider.value);
+      const r = V.rarity(state.sliderDays);
+      document.getElementById("drawerCoins").innerHTML = V.coins(state.sliderDays);
+      document.getElementById("drawerOdds").textContent = r.label;
+      document.getElementById("drawerOddsStory").textContent = r.story;
+      document.getElementById("drawerSliderDays").textContent = `What if ${state.sliderDays} days?`;
+    };
+  }
 }
 
-// ─── Member Check-In Studio ────────────────────────────────────────────────
+// ─── Voice-First Member App ─────────────────────────────────────────────────
 
-function renderMemberStudio(root) {
+function renderMemberApp(root) {
   const m = state.memberDetail;
-  if (!m) return;
-  const allMembers = state.bootstrap.members;
-  const t = m.today_totals;
-  const tgt = m.targets;
-  const waterPct = Math.min(100, Math.round((m.water_ml / Math.max(tgt.water_ml, 1)) * 100));
+  if (!m) {
+    root.innerHTML = `<div class="app"><div class="skeleton" style="height:40px;width:220px;"></div></div>`;
+    return;
+  }
 
-  const selectorOpts = allMembers
-    .map((x) => `<option value="${x.id}" ${x.id === m.id ? "selected" : ""}>${esc(x.avatar_emoji)} ${esc(x.name)} (${esc(langBadge(x.lang_code))})</option>`)
+  const members = state.bootstrap.members || [];
+  const t = m.today_totals || {};
+  const g = m.targets || {};
+  const fn = V.firstName(m.name);
+
+  const cal = V.r0(t.calories), calT = V.r0(g.calories) || 1;
+  const p = V.r0(t.protein_g), pT = V.r0(g.protein_g) || 1;
+  const s = V.r0(t.sugar_g), sT = V.r0(g.sugar_g) || 1;
+  const sOver = s > sT;
+  const pGap = Math.max(0, pT - p);
+
+  const latestNudge = (m.nudges || [])[0];
+  const latestKey = latestNudge
+    ? registerSpeech(`vn-${latestNudge.id}`, latestNudge.translated_text, latestNudge.target_lang, latestNudge.audio_b64)
+    : null;
+
+  const opts = members
+    .map((x) => `<option value="${x.id}" ${x.id === m.id ? "selected" : ""}>${esc(x.name)} (${esc(V.langLabel(x.lang_code))})</option>`)
     .join("");
 
-  const chatHTML = (m.chat_messages || [])
-    .map(
-      (c) => `
-      <div class="chat-msg ${esc(c.role)}">
-        ${c.meta && c.meta.photo_thumb_b64 ? `<img src="data:image/jpeg;base64,${c.meta.photo_thumb_b64}" class="meal-thumb" style="display:block;margin-bottom:6px;" alt="Meal photo" />` : ""}
-        <div>${esc(c.content)}</div>
-        <div class="chat-meta">
-          <span>${esc(langBadge(c.lang_code))}</span>
-          ${c.role === "assistant" ? `<button class="btn btn-sm" style="padding:2px 8px;font-size:11px;" onclick="speakText(${JSON.stringify(c.content).replace(/"/g, "&quot;")}, '${esc(m.lang_code)}')">🔊 Listen</button>` : ""}
-          ${c.meta && c.meta.xp_gained ? `<span class="pill pill-ok">+${c.meta.xp_gained} XP logged</span>` : ""}
-        </div>
-      </div>`
-    )
+  const bubbles = (m.chat_messages || [])
+    .map((c, idx) => {
+      const k = c.role === "assistant" ? registerSpeech(`chat-${c.id || idx}`, c.content, m.lang_code) : null;
+      return `
+        <div class="bubble ${c.role}">
+          ${c.meta?.photo_thumb_b64 ? `<img src="data:image/jpeg;base64,${c.meta.photo_thumb_b64}" alt="Meal photo" />` : ""}
+          <div>${esc(c.content)}</div>
+          ${c.role === "assistant" ? `<button class="listen" data-act="play-speech" data-key="${k}">${V.icon("vol", "sm")} Listen</button>` : ""}
+        </div>`;
+    })
     .join("");
 
   const draft = m.pending_draft;
   const draftHTML = draft
     ? `
-    <div class="draft-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <strong>🍽️ Draft Estimate: ${esc(draft.meal_name)}</strong>
-        <span class="pill ${draft.precision_mode === "exact" ? "pill-ok" : "pill-amber"}">
-          ${draft.precision_mode === "exact" ? "✓ Exact" : "≈ Ballpark"} ~${draft.confidence_pct}% confidence
-        </span>
-      </div>
-      <div class="draft-items">
-        ${(draft.items || [])
-          .map(
-            (it) => `<div class="draft-item-row"><span>${esc(it.name)} <em class="muted">(${esc(it.quantity)})</em></span><strong>${Math.round(it.calories)} kcal · ${it.protein_g}g P</strong></div>`
-          )
-          .join("")}
-      </div>
-      <div style="font-size:13px;font-weight:700;margin-bottom:8px;">
-        Total: ${Math.round(draft.totals.calories)} kcal · ${draft.totals.protein_g}g P · ${draft.totals.carbs_g}g C · ${draft.totals.fat_g}g F · ${draft.totals.sugar_g}g sugar
-      </div>
-      ${draft.follow_up_question ? `<p style="font-size:12px;color:#0F766E;margin-bottom:10px;">💡 <strong>Optional for ~93% precision (+45 XP):</strong> ${esc(draft.follow_up_question)} — just reply below!</p>` : ""}
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-sm btn-primary" onclick="confirmPendingDraft(${m.id})">✓ Log ${draft.precision_mode === "exact" ? "Exact (+45 XP)" : "Ballpark Now (+30 XP)"}</button>
-        <span class="muted" style="align-self:center;font-size:12px;">Or reply with exact oil/ghee/weights above!</span>
-      </div>
-    </div>`
+      <div class="draft">
+        <div class="draft-h">
+          <b>${esc(draft.meal_name)}</b>
+          <span class="tag ${draft.precision_mode === "exact" ? "exact" : "est"}">${draft.precision_mode === "exact" ? "Exact" : "Estimate"}</span>
+        </div>
+        <div class="draft-items">
+          ${(draft.items || [])
+            .map((it) => `<div class="draft-item"><span>${esc(it.name)} <span class="faint">(${esc(it.quantity)})</span></span><span>${V.r0(it.calories)} kcal</span></div>`)
+            .join("")}
+        </div>
+        <div class="draft-total">
+          <div><b>${V.r0(draft.totals.calories)}</b><span>kcal</span></div>
+          <div><b>${V.r0(draft.totals.protein_g)}g</b><span>Protein</span></div>
+          <div><b>${V.r0(draft.totals.carbs_g)}g</b><span>Carbs</span></div>
+          <div><b>${V.r0(draft.totals.sugar_g)}g</b><span>Sugar</span></div>
+        </div>
+        ${draft.follow_up_question ? `<div class="draft-q"><b>Optional detail:</b> ${esc(draft.follow_up_question)} Just reply below, or log as is.</div>` : ""}
+        <button class="btn primary" style="width:100%;" data-act="confirm-draft" data-member="${m.id}">
+          ${V.icon("check", "sm")} Log meal
+        </button>
+      </div>`
     : "";
 
-  const nudgesHTML = (m.nudges || []).length
-    ? m.nudges
-        .slice(0, 4)
-        .map(
-          (n) => `
-        <div class="nudge-card">
-          <strong style="font-size:12px;">From ${esc(n.sender_name)} (${esc(langBadge(n.target_lang))})</strong>
-          <p style="font-size:14px;font-weight:700;margin:4px 0;color:#0F766E;">${esc(n.translated_text)}</p>
-          ${n.audio_b64
-            ? `<button class="btn btn-sm" onclick="playSavedAudio(${n.id}, 'nudge')">🔊 Play Voice Note</button>`
-            : `<button class="btn btn-sm" onclick="speakText(${JSON.stringify(n.translated_text).replace(/"/g, "&quot;")}, '${esc(n.target_lang)}')">🔊 Listen in ${esc(langBadge(n.target_lang))}</button>`}
-        </div>`
-        )
-        .join("")
-    : `<p class="muted">No voice care nudges yet.</p>`;
+  const winHTML = state.recentWin
+    ? `
+      <div class="win ${state.recentWin.alert ? "alert" : ""}">
+        ${V.icon(state.recentWin.alert ? "heart" : "check", "lg")}
+        <div>
+          <b>${state.recentWin.alert ? "Logged — we let your guardian know" : `Logged. ${state.recentWin.streak}-day streak!`}</b>
+          <div class="small muted">${esc(state.recentWin.mealName)}${state.recentWin.alert ? " · Take it easy and have some water." : ` · That's ${V.rarity(state.recentWin.streak).label} consistency.`}</div>
+        </div>
+      </div>`
+    : "";
 
-  const chalHTML = (m.challenges || []).length
-    ? m.challenges
-        .map((c) => {
-          const pct = Math.round((c.current_count / Math.max(c.target_count, 1)) * 100);
-          return `
-          <div class="challenge-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong style="font-size:13px;">${esc(c.title)}</strong>
-              <span class="pill ${c.status === "completed" ? "pill-ok" : "pill-amber"}">+${c.xp_reward} XP</span>
-            </div>
-            <div class="mini-bar-row" style="grid-template-columns:1fr 56px;margin:8px 0;">
-              <div class="mini-track"><div class="mini-fill" style="width:${pct}%;background:#0F766E"></div></div>
-              <span style="text-align:right;font-weight:700">${c.current_count}/${c.target_count}</span>
-            </div>
-            ${c.status === "active"
-              ? `<button class="btn btn-sm btn-primary" onclick="progressChallenge(${c.id})">+1 Progress</button>`
-              : `<span class="pill pill-ok">🎉 Completed!</span>`}
-          </div>`;
-        })
-        .join("")
-    : `<p class="muted">No active challenges.</p>`;
+  const activeChals = (m.challenges || []).filter((c) => c.status === "active");
+  const goalsHTML = activeChals.length
+    ? `
+      <div class="app-section">
+        <h3>Your goals</h3>
+        ${activeChals
+          .map((c) => {
+            const pct = Math.min(100, Math.round((c.current_count / Math.max(c.target_count, 1)) * 100));
+            return `
+              <div class="block" style="padding:14px 16px;margin-bottom:10px;">
+                <div class="chal-top"><b>${esc(c.title)}</b><span>${c.current_count}/${c.target_count}</span></div>
+                <div class="track" style="margin-bottom:10px;"><div class="fill ok" style="width:${pct}%"></div></div>
+                <button class="btn sm" data-act="progress-chal" data-chal="${c.id}">+1 Done</button>
+              </div>`;
+          })
+          .join("")}
+      </div>`
+    : "";
 
   root.innerHTML = `
-    <div class="hero-strip">
-      <div>
-        <h1>🎙️ Member Check-In Studio</h1>
-        <p class="hero-meta">Log Indian meals by <strong>voice (Saaras v4)</strong>, <strong>text/Hinglish</strong>, or <strong>photo (Gemma 4 Vision)</strong>.</p>
+    <div class="app">
+      <div class="app-top">
+        <div class="viewing">
+          <span>Viewing as</span>
+          <select id="memberSwitch" aria-label="Choose member">${opts}</select>
+        </div>
+        <button class="btn sm" data-act="add-water" data-member="${m.id}">+250 ml water</button>
       </div>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-        <label for="studioMemberSel" class="muted" style="font-weight:700;">Active member:</label>
-        <select id="studioMemberSel" class="form-control" style="width:auto;min-width:220px;" onchange="loadMemberDetail(Number(this.value), true)">
-          ${selectorOpts}
-        </select>
-        <button class="btn btn-sm" onclick="quickWater(${m.id})">💧 +250ml Water</button>
+
+      <h1 class="hello">${esc(V.hello(m.lang_code))}, ${esc(fn)}.</h1>
+      <p class="hello-sub">Tell me what you ate. Speak, type, or snap a photo.</p>
+
+      <div class="today-strip">
+        <div class="ts">
+          <div class="lbl">Calories</div>
+          <div class="val">${V.fmt(cal)}<small> / ${V.fmt(calT)}</small></div>
+          <div class="track"><div class="fill" style="width:${Math.min(100, (cal / calT) * 100)}%"></div></div>
+          <div class="cap">${cal <= calT ? `${V.fmt(calT - cal)} left` : `${V.fmt(cal - calT)} over`}</div>
+        </div>
+        <div class="ts">
+          <div class="lbl">Protein</div>
+          <div class="val">${p}g<small> / ${pT}g</small></div>
+          <div class="track"><div class="fill protein" style="width:${Math.min(100, (p / pT) * 100)}%"></div></div>
+          <div class="cap">${pGap > 0 ? `≈ ${Math.ceil(pGap / 6)} eggs left` : "Goal met"}</div>
+        </div>
+        <div class="ts">
+          <div class="lbl">Sugar</div>
+          <div class="val">${s}g<small> / ${sT}g</small></div>
+          <div class="track"><div class="fill ${sOver ? "alert" : "watch"}" style="width:${Math.min(100, (s / sT) * 100)}%"></div></div>
+          <div class="cap ${sOver ? "alert" : ""}">${V.r0(s / 4)} sugar cubes</div>
+        </div>
       </div>
+
+      ${
+        latestNudge
+          ? `
+        <div class="voicenote">
+          <button class="play" data-act="play-speech" data-key="${latestKey}" aria-label="Play voice note">${V.icon("play")}</button>
+          <div>
+            <div class="from">Message from ${esc(V.firstName(latestNudge.sender_name))}</div>
+            <p>${esc(latestNudge.translated_text)}</p>
+          </div>
+        </div>`
+          : ""
+      }
+
+      <div class="thread" id="thread">
+        ${bubbles}
+        ${state.thinking ? `<div class="typing" aria-label="Thinking"><i></i><i></i><i></i></div>` : ""}
+        ${draftHTML}
+        ${winHTML}
+      </div>
+
+      ${goalsHTML}
     </div>
 
-    <div class="studio-layout">
-      <div class="card">
-        <div class="section-header" style="margin-bottom:8px;">
-          <div>
-            <strong>${esc(m.avatar_emoji)} AaharSaathi Agent for ${esc(m.name)}</strong>
-            <span class="pill pill-blue" style="margin-left:6px;">${esc(m.lang_name)}</span>
-          </div>
-          <span class="pill pill-amber">🔥 ${m.streak_days}d · Lvl ${m.level} (${m.xp} XP)</span>
+    <div class="dock">
+      <div class="dock-inner">
+        <div class="chips">
+          <button class="chip" data-act="chip" data-text="Maine subah 2 paneer paratha, dahi aur chai khaya">2 paneer paratha & chai</button>
+          <button class="chip" data-act="chip" data-text="3 gulab jamun and sweet lassi">3 gulab jamun & lassi</button>
+          <button class="chip" data-act="chip" data-text="180g grilled chicken breast, 150g rice and 100g broccoli">180g chicken, rice & broccoli</button>
         </div>
-
-        <div class="chips-row">
-          <button class="demo-chip" onclick="sendDemoChat('Maine subah 2 paneer paratha, dahi aur sweet chai piya')">🇮🇳 Hinglish: 2 paneer paratha + chai</button>
-          <button class="demo-chip" onclick="sendDemoChat('3 gulab jamun and 1 large sweet lassi')">🚨 Test Prism Alert: 3 gulab jamun</button>
-          <button class="demo-chip" onclick="sendDemoChat('180g grilled chicken breast, 150g boiled rice, 100g broccoli with 1 tsp olive oil')">🎯 Exact: 180g chicken + rice</button>
-        </div>
-
-        <div class="chat-box" id="studioChatBox">${chatHTML}</div>
-
-        ${draftHTML}
-
-        <div class="composer">
-          <button class="mic-btn ${state.recording ? "recording" : ""}" id="btnMic" title="Click to record voice (Saaras v4)" onclick="toggleMic()">
-            ${state.recording ? "⏹" : "🎤"}
-          </button>
-          <input id="chatInput" class="form-control" placeholder="Speak or type what you had (Hinglish, Tamil, Hindi, English…)" onkeydown="if(event.key==='Enter'){sendChatFromInput();}" />
-          <label class="btn" title="Upload meal photo (Token Factory Gemma 4 Vision)" style="cursor:pointer;">
-            📸 Photo
-            <input type="file" id="photoInput" accept="image/*" class="hidden" onchange="handlePhotoUpload(this)" />
+        <div class="dock-row">
+          <input id="memberInput" placeholder="What did you eat?" aria-label="What did you eat?" />
+          <label class="btn icon ghost" title="Take or upload a photo" style="cursor:pointer;">
+            ${V.icon("camera")}
+            <input id="memberPhoto" type="file" accept="image/*" class="hidden" />
           </label>
-          <button class="btn btn-primary" onclick="sendChatFromInput()" id="btnSendChat">Send</button>
+          <button class="btn icon ghost" data-act="send-member" aria-label="Send">${V.icon("send")}</button>
+          <button class="mic ${state.recording ? "rec" : ""}" id="micBtn" data-act="toggle-mic" aria-label="${state.recording ? "Stop recording" : "Speak what you ate"}">
+            ${V.icon(state.recording ? "stop" : "mic", "lg")}
+          </button>
         </div>
-        <p class="muted" style="font-size:11px;margin-top:8px;" id="micHint">
-          ${state.recording ? "🔴 Recording… Click stop to transcribe via Sarvam Saaras v4!" : "Optional: Add exact oil/ghee or gram weights anytime for ~93% precision & bonus XP."}
-        </p>
-      </div>
-
-      <div style="display:grid;gap:16px;">
-        <div class="card">
-          <h3 style="margin-bottom:10px;">Today's Progress</h3>
-          <div class="mini-bars">
-            <div class="mini-bar-row">
-              <span>Calories</span>
-              <div class="mini-track"><div class="mini-fill" style="width:${Math.min(100, Math.round((t.calories / tgt.calories) * 100))}%;background:#0F766E"></div></div>
-              <span style="text-align:right;font-weight:700">${Math.round(t.calories)}/${tgt.calories}</span>
-            </div>
-            <div class="mini-bar-row">
-              <span>Protein</span>
-              <div class="mini-track"><div class="mini-fill" style="width:${Math.min(100, Math.round((t.protein_g / tgt.protein_g) * 100))}%;background:#2563EB"></div></div>
-              <span style="text-align:right;font-weight:700">${Math.round(t.protein_g)}/${tgt.protein_g}g</span>
-            </div>
-            <div class="mini-bar-row">
-              <span>Sugar</span>
-              <div class="mini-track"><div class="mini-fill" style="width:${Math.min(100, Math.round((t.sugar_g / tgt.sugar_g) * 100))}%;background:${t.sugar_g > tgt.sugar_g ? "#DC2626" : "#E07A5F"}"></div></div>
-              <span style="text-align:right;font-weight:700">${Math.round(t.sugar_g)}/${tgt.sugar_g}g</span>
-            </div>
-            <div class="mini-bar-row">
-              <span>Water</span>
-              <div class="mini-track"><div class="mini-fill" style="width:${waterPct}%;background:#2563EB"></div></div>
-              <span style="text-align:right;font-weight:700">${m.water_ml}/${tgt.water_ml}ml</span>
-            </div>
-          </div>
-          <div style="margin-top:10px;">${riskChip(m.last_prism)}</div>
-          <p class="muted" style="font-size:12px;margin-top:8px;">🪙 <strong>${esc(m.analogies?.rarity_analogy?.odds_label || "")}</strong> — ${esc(m.analogies?.rarity_analogy?.tier || "")}</p>
-        </div>
-
-        <div class="card">
-          <h3 style="margin-bottom:10px;">💌 Care Nudges from Overseer</h3>
-          ${nudgesHTML}
-        </div>
-
-        <div class="card">
-          <h3 style="margin-bottom:10px;">🎯 Active Micro-Challenges</h3>
-          ${chalHTML}
+        <div class="dock-hint ${state.recording ? "rec" : ""}" id="dockHint">
+          ${state.recording ? "Listening… tap stop when you finish speaking." : m.lang_code === "en-IN" ? "Speak in English, Hinglish, or any Indian language." : `Speak in ${esc(V.langLabel(m.lang_code))}, Hinglish, or English.`}
         </div>
       </div>
     </div>
   `;
 
-  const chatBox = document.getElementById("studioChatBox");
-  if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
-}
-
-// ─── Actions ───────────────────────────────────────────────────────────────
-
-function bindAnalogySlider() {
-  const slider = document.getElementById("raritySlider");
-  const wrap = document.getElementById("rarityVizWrap");
-  const lbl = document.getElementById("sliderValLabel");
-  if (!slider || !wrap) return;
-  slider.oninput = () => {
-    state.sliderDays = Number(slider.value);
-    if (lbl) lbl.textContent = `${state.sliderDays} days`;
-    wrap.innerHTML = window.AaharViz.renderRarityLadderSVG(state.memberDetail?.streak_days || 0, state.sliderDays);
-  };
-}
-
-async function selectMember(memberId) {
-  await loadMemberDetail(memberId, true);
-  const el = document.getElementById("deepDiveCard");
-  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function setTab(tab) {
-  state.activeTab = tab;
-  const el = document.getElementById("deepDiveCard");
-  if (el) {
-    el.innerHTML = renderDeepDiveHTML();
-    bindAnalogySlider();
+  const sel = document.getElementById("memberSwitch");
+  if (sel) {
+    sel.onchange = async () => {
+      state.memberId = Number(sel.value);
+      state.recentWin = null;
+      state.memberDetail = await api(`/api/members/${state.memberId}`);
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+  }
+  const inp = document.getElementById("memberInput");
+  if (inp) {
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sendMemberText(inp.value);
+      }
+    };
+  }
+  const photo = document.getElementById("memberPhoto");
+  if (photo) {
+    photo.onchange = () => uploadMemberPhoto(photo);
   }
 }
 
-async function openMemberTab(memberId, tab) {
-  state.activeTab = tab;
-  await loadMemberDetail(memberId, true);
-  const el = document.getElementById("deepDiveCard");
-  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+// ─── Actions ────────────────────────────────────────────────────────────────
+
+async function playSpeech(key) {
+  const item = state.speakRegistry.get(key);
+  if (!item) return;
+  if (item.audio_b64) {
+    A.playBase64Wav(item.audio_b64);
+    return;
+  }
+  toast(`Preparing audio in ${V.langLabel(item.lang)}…`);
+  try {
+    const res = await api("/api/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: item.text, language_code: item.lang || "en-IN" }),
+    });
+    item.audio_b64 = res.audio_b64;
+    A.playBase64Wav(res.audio_b64);
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
-async function jumpToMemberStudio(memberId) {
-  state.mode = "member";
-  document.querySelectorAll(".persona-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.mode === "member");
+async function sendNudgeRequest(circleId, memberId, senderName, text, synthesizeVoice) {
+  const clean = (text || "").trim();
+  if (!clean) {
+    toast("Write a short message first.", true);
+    return null;
+  }
+  const res = await api(`/api/circles/${circleId}/nudges`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      member_id: memberId,
+      sender_name: senderName,
+      text: clean,
+      source_lang: "en-IN",
+      tone: "warm",
+      synthesize_voice: synthesizeVoice,
+    }),
   });
-  await loadMemberDetail(memberId, true);
+  if (res.audio_b64) A.playBase64Wav(res.audio_b64);
+  toast(`Sent in ${V.langLabel(res.target_lang)}.`);
+  return res;
 }
 
-async function generateBrief(circleId) {
-  const btn = document.getElementById("btnGenBrief");
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span> Thinking…`;
-  }
-  try {
-    const res = await api(`/api/circles/${circleId}/brief`, { method: "POST" });
-    state.briefCache[circleId] = res.brief;
-    toast("AI Care Brief ready (Sarvam 105B)!", "success");
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
+async function sendMemberText(text, source = "text", lang = "auto") {
+  const clean = (text || "").trim();
+  if (!clean || !state.memberId || state.thinking) return;
+  state.thinking = true;
+  state.recentWin = null;
+  // Optimistically show user message
+  state.memberDetail.chat_messages = [...(state.memberDetail.chat_messages || []), { role: "user", content: clean, lang_code: state.memberDetail.lang_code, meta: {} }];
+  render();
+  window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 
-async function setAlertStatus(alertId, status) {
   try {
-    await api(`/api/alerts/${alertId}/status`, {
+    const res = await api(`/api/members/${state.memberId}/agent/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ message: clean, language_code: lang, source }),
     });
-    toast(`Alert marked ${status}.`, "success");
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function sendCheer(memberId, mealId, emoji) {
-  const circle = state.bootstrap.circles.find((c) => c.id === state.selectedCircleId);
-  try {
-    await api(`/api/members/${memberId}/meals/${mealId}/cheer`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ emoji, by: circle?.overseer_name || "Guardian" }),
-    });
-    toast(`Sent ${emoji} cheer! +5 XP awarded.`, "success");
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function refreshAnalogy(memberId) {
-  toast("Crafting fresh analogy with Sarvam 105B…");
-  try {
-    const res = await api(`/api/members/${memberId}/analogies/refresh`, { method: "POST" });
-    if (state.memberDetail) state.memberDetail.analogies = res.analogies;
-    toast("Fresh human-scale analogy generated!", "success");
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function runPrismNow(memberId) {
-  toast("Running calibrated Sarvam Prism safety check…");
-  try {
-    const res = await api(`/api/members/${memberId}/prism/check`, { method: "POST" });
-    toast(
-      res.alert_created
-        ? `🚨 Prism raised alert: ${res.alert_created.risk_category}`
-        : `✓ Prism check done (${Math.round(res.immediate_concern * 100)}% concern)`,
-      res.alert_created ? "warn" : "success"
-    );
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function analyzeSupplementsNow(memberId) {
-  toast("Analyzing 7-day nutrition gaps with Sarvam 105B…");
-  try {
-    await api(`/api/members/${memberId}/supplements/analyze`, { method: "POST" });
-    toast("Updated food-first & supplement recommendations!", "success");
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function sendVoiceNudge(circleId, memberId, senderName) {
-  const txt = document.getElementById("nudgeText")?.value?.trim();
-  const tone = document.getElementById("nudgeTone")?.value || "warm";
-  const synthesize_voice = !!document.getElementById("nudgeVoice")?.checked;
-  if (!txt) return toast("Please type a caring message first.", "warn");
-  toast("Translating via Mayura & synthesizing voice via Bulbul…");
-  try {
-    const res = await api(`/api/circles/${circleId}/nudges`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ member_id: memberId, sender_name: senderName, text: txt, source_lang: "en-IN", tone, synthesize_voice }),
-    });
-    toast(`Voice nudge sent in ${langBadge(res.target_lang)}!`, "success");
-    if (res.audio_b64) {
-      window.AaharAudio.playBase64Wav(res.audio_b64);
-    }
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function createChallenge(circleId, memberId) {
-  const title = document.getElementById("chalTitle")?.value?.trim();
-  const description = document.getElementById("chalDesc")?.value?.trim() || "";
-  const target_count = Number(document.getElementById("chalTarget")?.value || 3);
-  const xp_reward = Number(document.getElementById("chalXP")?.value || 100);
-  if (!title) return toast("Enter a challenge title.", "warn");
-  try {
-    await api(`/api/circles/${circleId}/challenges`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ member_id: memberId, title, description, target_count, xp_reward }),
-    });
-    toast(`Challenge "${title}" assigned!`, "success");
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function progressChallenge(challengeId) {
-  try {
-    const res = await api(`/api/challenges/${challengeId}/progress`, { method: "POST" });
-    toast(
-      res.status === "completed"
-        ? `🎉 Challenge completed! +${res.xp_awarded} XP!`
-        : `Nice progress! +${res.xp_awarded} XP`,
-      "success"
-    );
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function quickWater(memberId) {
-  try {
-    const res = await api(`/api/members/${memberId}/hydration`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amount_ml: 250 }),
-    });
-    toast(
-      res.unlocked_badges?.length
-        ? `💧 +250ml logged! Unlocked ${res.unlocked_badges.join(", ")}!`
-        : `💧 +250ml logged (${res.water_ml}ml today)`,
-      "success"
-    );
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function sendChat(text, source = "text", lang = "auto") {
-  if (!text.trim() || !state.selectedMemberId) return;
-  const btn = document.getElementById("btnSendChat");
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span>`;
-  }
-  try {
-    const res = await api(`/api/members/${state.selectedMemberId}/agent/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text, language_code: lang, source }),
-    });
+    state.memberDetail = res.member;
     if (res.logged_result) {
       const g = res.logged_result.gamification;
-      const alertInfo = res.logged_result.prism?.alert_created;
-      toast(
-        alertInfo
-          ? `Logged (+${g.xp_gained} XP) — 🚨 Prism alerted overseer: ${alertInfo.risk_category}`
-          : `Logged! +${g.xp_gained} XP · Streak ${g.streak_days}d`,
-        alertInfo ? "warn" : "success"
-      );
-    } else if (res.draft_meal) {
-      toast("Draft estimate ready! Log ballpark or refine exact ingredients.", "success");
+      state.recentWin = {
+        mealName: res.logged_result.meal.meal_name,
+        xp: g.xp_gained,
+        streak: g.streak_days,
+        alert: Boolean(res.logged_result.prism?.alert_created),
+      };
     }
-    await loadBootstrap(true);
+    state.bootstrap = await api("/api/bootstrap");
   } catch (e) {
-    toast(e.message, "warn");
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Send";
-    }
+    toast(e.message, true);
+    state.memberDetail = await api(`/api/members/${state.memberId}`);
+  } finally {
+    state.thinking = false;
+    render();
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   }
 }
 
-function sendDemoChat(txt) {
-  sendChat(txt, "text", "auto");
-}
-
-function sendChatFromInput() {
-  const inp = document.getElementById("chatInput");
-  if (!inp) return;
-  const val = inp.value.trim();
-  if (!val) return;
-  inp.value = "";
-  sendChat(val, "text", "auto");
-}
-
-async function confirmPendingDraft(memberId) {
-  toast("Logging meal & running Sarvam Prism check…");
-  try {
-    const res = await api(`/api/members/${memberId}/meals/confirm`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    const g = res.gamification;
-    const al = res.prism?.alert_created;
-    toast(
-      al
-        ? `Meal logged (+${g.xp_gained} XP) · 🚨 Prism alert raised for ${al.risk_category}!`
-        : `Meal logged! +${g.xp_gained} XP · Streak ${g.streak_days}d`,
-      al ? "warn" : "success"
-    );
-    await loadBootstrap(true);
-  } catch (e) {
-    toast(e.message, "warn");
-  }
-}
-
-async function handlePhotoUpload(input) {
+async function uploadMemberPhoto(input) {
   const file = input.files?.[0];
-  if (!file || !state.selectedMemberId) return;
-  toast("Analyzing meal photo with Token Factory Vision (Gemma 4)…");
+  if (!file || !state.memberId) return;
+  state.thinking = true;
+  state.recentWin = null;
+  render();
   const fd = new FormData();
   fd.append("file", file);
-  fd.append("caption", document.getElementById("chatInput")?.value || "");
+  fd.append("caption", document.getElementById("memberInput")?.value || "");
   try {
-    await api(`/api/members/${state.selectedMemberId}/agent/photo`, { method: "POST", body: fd });
-    toast("Photo analyzed! Review ballpark draft or add exact ingredients.", "success");
-    await loadBootstrap(true);
+    const res = await api(`/api/members/${state.memberId}/agent/photo`, { method: "POST", body: fd });
+    state.memberDetail = res.member;
+    toast("Photo read — check the estimate below.");
   } catch (e) {
-    toast(e.message, "warn");
+    toast(e.message, true);
   } finally {
+    state.thinking = false;
     input.value = "";
+    render();
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   }
 }
 
 async function toggleMic() {
-  const micBtn = document.getElementById("btnMic");
-  const hint = document.getElementById("micHint");
   if (!state.recording) {
     try {
-      await window.AaharAudio.startRecording();
+      await A.startRecording();
       state.recording = true;
-      if (micBtn) {
-        micBtn.classList.add("recording");
-        micBtn.textContent = "⏹";
-      }
-      if (hint) hint.textContent = "🔴 Listening… Speak naturally in Hindi, Tamil, Kannada, Hinglish, or English. Click stop when done.";
+      render();
     } catch (e) {
-      toast(e.message, "warn");
+      toast(e.message, true);
     }
-  } else {
-    state.recording = false;
-    if (micBtn) {
-      micBtn.classList.remove("recording");
-      micBtn.textContent = "🎤";
-    }
-    if (hint) hint.textContent = "Transcribing via Sarvam Saaras v4…";
-    try {
-      const wavBlob = await window.AaharAudio.stopRecording();
-      if (!wavBlob) return;
-      const fd = new FormData();
-      fd.append("file", wavBlob, "meal.wav");
-      fd.append("language_code", "unknown");
-      fd.append("mode", "transcribe");
-      const stt = await api("/api/voice/transcribe", { method: "POST", body: fd });
-      if (!stt.transcript) return toast("Could not hear speech clearly — try again.", "warn");
-      toast(`Heard (${langBadge(stt.language_code)}): "${stt.transcript}"`, "success");
-      await sendChat(stt.transcript, "voice", stt.language_code);
-    } catch (e) {
-      toast(e.message, "warn");
-      if (hint) hint.textContent = "Try speaking again or type your meal below.";
-    }
+    return;
   }
-}
 
-async function speakText(text, langCode) {
+  state.recording = false;
+  const btn = document.getElementById("micBtn");
+  const hint = document.getElementById("dockHint");
+  if (btn) btn.classList.remove("rec");
+  if (hint) {
+    hint.classList.remove("rec");
+    hint.textContent = "Listening complete — turning speech into text…";
+  }
   try {
-    toast(`Synthesizing voice (${langBadge(langCode)}) via Bulbul…`);
-    const res = await api("/api/voice/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, language_code: langCode || "en-IN" }),
-    });
-    window.AaharAudio.playBase64Wav(res.audio_b64);
+    const wav = await A.stopRecording();
+    if (!wav) return;
+    const fd = new FormData();
+    fd.append("file", wav, "meal.wav");
+    fd.append("language_code", "unknown");
+    fd.append("mode", "transcribe");
+    const stt = await api("/api/voice/transcribe", { method: "POST", body: fd });
+    if (!stt.transcript) {
+      toast("Didn't catch that — try speaking a little closer.", true);
+      render();
+      return;
+    }
+    await sendMemberText(stt.transcript, "voice", stt.language_code || "auto");
   } catch (e) {
-    toast(e.message, "warn");
+    toast(e.message, true);
+    render();
   }
 }
 
-function playSavedAudio(nudgeId) {
-  const n = (state.memberDetail?.nudges || []).find((x) => x.id === nudgeId);
-  if (n && n.audio_b64) {
-    window.AaharAudio.playBase64Wav(n.audio_b64);
-  }
+// ─── Modals: Add Person & Sarvam Transparency ───────────────────────────────
+
+function openModal(html) {
+  document.getElementById("modal").innerHTML = html;
+  document.getElementById("modalScrim").classList.add("open");
 }
 
-// ─── Telemetry Drawer & Add Member Modal ───────────────────────────────────
+function closeModal() {
+  document.getElementById("modalScrim").classList.remove("open");
+}
 
-async function openTelemetry() {
-  const ov = document.getElementById("telemetryOverlay");
-  const cont = document.getElementById("telemetryContent");
-  ov.classList.add("open");
-  cont.innerHTML = `<p class="muted">Loading live Sarvam API telemetry…</p>`;
-  try {
-    const data = await api("/api/telemetry");
-    const prodCards = (data.integrated_products || [])
-      .map((p) => {
-        const stat = (data.summary || []).find((s) => s.product === p.name);
-        return `
-        <div class="telemetry-row">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>${esc(p.name)}</strong>
-            <span class="pill ${stat ? "pill-ok" : "pill-amber"}">${stat ? `${stat.calls} calls · avg ${stat.avg_latency_ms}ms` : "Ready"}</span>
-          </div>
-          <div class="muted" style="font-size:11px;"><code>${esc(p.model)}</code> — ${esc(p.role)}</div>
-        </div>`;
-      })
-      .join("");
-
-    const logs = (data.logs || [])
-      .slice(0, 20)
-      .map(
-        (l) => `
-      <div class="telemetry-row">
-        <div style="display:flex;justify-content:space-between;">
-          <strong>${esc(l.product)} · <code>${esc(l.model)}</code></strong>
-          <span class="pill ${l.status_code === 200 ? "pill-ok" : "pill-danger"}">HTTP ${l.status_code} · ${l.latency_ms}ms</span>
+function openAddModal() {
+  const langs = state.bootstrap?.languages || {};
+  const opts = Object.entries(langs)
+    .map(([code, meta]) => `<option value="${esc(code)}">${esc(meta.name)} (${esc(meta.native)})</option>`)
+    .join("");
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:18px;">
+      <div>
+        <h2>Add a person</h2>
+        <p class="muted small">To ${esc(currentCircle()?.name || "this circle")}</p>
+      </div>
+      <button class="btn icon sm" data-act="close-modal" aria-label="Close">${V.icon("x", "sm")}</button>
+    </div>
+    <form id="addPersonForm">
+      <div class="form-grid">
+        <div>
+          <label class="f" for="apName">Name</label>
+          <input id="apName" class="field" required placeholder="e.g., Dadi (Kamla)" />
         </div>
-        <div class="muted" style="font-size:11px;">${esc(l.endpoint)} — ${esc(l.summary)}</div>
-      </div>`
-      )
-      .join("");
+        <div>
+          <label class="f" for="apRole">Relationship or goal</label>
+          <input id="apRole" class="field" placeholder="e.g., Grandmother · 72" />
+        </div>
+        <div>
+          <label class="f" for="apAge">Age</label>
+          <input id="apAge" type="number" class="field" value="35" min="3" max="110" />
+        </div>
+        <div>
+          <label class="f" for="apLang">Language</label>
+          <select id="apLang" class="field">${opts}</select>
+        </div>
+        <div>
+          <label class="f" for="apDiet">Diet</label>
+          <select id="apDiet" class="field">
+            <option>Vegetarian</option>
+            <option>Eggetarian</option>
+            <option>Non-Vegetarian</option>
+            <option>Vegan</option>
+          </select>
+        </div>
+        <div>
+          <label class="f" for="apCal">Daily calories</label>
+          <input id="apCal" type="number" class="field" value="1950" />
+        </div>
+        <div>
+          <label class="f" for="apProt">Daily protein (g)</label>
+          <input id="apProt" type="number" class="field" value="80" />
+        </div>
+        <div>
+          <label class="f" for="apCond">Health notes</label>
+          <input id="apCond" class="field" placeholder="e.g., Diabetes, knee care" />
+        </div>
+        <div class="full">
+          <label class="f" for="apGoal">Focus</label>
+          <input id="apGoal" class="field" placeholder="e.g., Steady evening sugar & gentle protein" />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:20px;">
+        <button type="button" class="btn ghost" data-act="close-modal">Cancel</button>
+        <button type="submit" class="btn primary">Add person</button>
+      </div>
+    </form>
+  `);
 
-    cont.innerHTML = `
-      <h3 style="margin-bottom:8px;">6 Integrated Sarvam Products</h3>
-      ${prodCards}
-      <h3 style="margin:18px 0 8px;">Recent Live API Calls</h3>
-      ${logs || `<p class="muted">Interact with voice, photo, chat, Prism, or nudges to see calls appear live!</p>`}
-    `;
-  } catch (e) {
-    cont.innerHTML = `<p class="text-danger">${esc(e.message)}</p>`;
-  }
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  document.querySelectorAll(".persona-btn").forEach((b) => {
-    b.addEventListener("click", () => switchMode(b.dataset.mode));
-  });
-
-  document.getElementById("btnOpenTelemetry").addEventListener("click", openTelemetry);
-  document.getElementById("btnCloseTelemetry").addEventListener("click", () => {
-    document.getElementById("telemetryOverlay").classList.remove("open");
-  });
-  document.getElementById("telemetryOverlay").addEventListener("click", (e) => {
-    if (e.target.id === "telemetryOverlay") e.target.classList.remove("open");
-  });
-
-  const modal = document.getElementById("addMemberOverlay");
-  document.getElementById("btnOpenAddMember").addEventListener("click", () => modal.classList.add("open"));
-  document.getElementById("btnCloseAddMember").addEventListener("click", () => modal.classList.remove("open"));
-  document.getElementById("btnCancelAddMember").addEventListener("click", () => modal.classList.remove("open"));
-  document.getElementById("addMemberForm").addEventListener("submit", async (e) => {
+  document.getElementById("addPersonForm").onsubmit = async (e) => {
     e.preventDefault();
-    const cal = Number(document.getElementById("mCalories").value || 1950);
-    const prot = Number(document.getElementById("mProtein").value || 85);
-    const payload = {
-      circle_id: state.selectedCircleId || state.bootstrap.circles[0].id,
-      name: document.getElementById("mName").value.trim(),
-      role_label: document.getElementById("mRole").value.trim() || "Member",
-      age: Number(document.getElementById("mAge").value || 32),
-      lang_code: document.getElementById("mLang").value || "en-IN",
-      diet_type: document.getElementById("mDiet").value,
-      avatar_emoji: document.getElementById("mEmoji").value.trim() || "🙂",
-      conditions: document.getElementById("mConditions").value.trim(),
-      goal: document.getElementById("mGoal").value.trim() || "Balanced daily nutrition",
-      calories: cal,
-      protein_g: prot,
-      carbs_g: Math.round((cal * 0.48) / 4),
-      fat_g: Math.round((cal * 0.28) / 9),
-      fiber_g: 28,
-      sugar_g: 35,
-      water_ml: 2500,
-    };
+    const cal = Number(document.getElementById("apCal").value || 1950);
+    const prot = Number(document.getElementById("apProt").value || 80);
     try {
       const created = await api("/api/members", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          circle_id: currentCircle().id,
+          name: document.getElementById("apName").value.trim(),
+          role_label: document.getElementById("apRole").value.trim() || "Member",
+          age: Number(document.getElementById("apAge").value || 35),
+          lang_code: document.getElementById("apLang").value || "en-IN",
+          diet_type: document.getElementById("apDiet").value,
+          conditions: document.getElementById("apCond").value.trim(),
+          goal: document.getElementById("apGoal").value.trim() || "Balanced everyday nutrition",
+          calories: cal,
+          protein_g: prot,
+          carbs_g: Math.round((cal * 0.48) / 4),
+          fat_g: Math.round((cal * 0.28) / 9),
+          fiber_g: 28,
+          sugar_g: 35,
+          water_ml: 2500,
+        }),
       });
-      modal.classList.remove("open");
-      e.target.reset();
-      toast(`Added ${created.name} to the circle!`, "success");
-      state.selectedMemberId = created.id;
+      closeModal();
+      toast(`Added ${created.name}.`);
       await loadBootstrap(true);
     } catch (err) {
-      toast(err.message, "warn");
+      toast(err.message, true);
     }
-  });
+  };
+}
 
-  loadBootstrap(false).catch((e) => toast(`Failed to load: ${e.message}`, "warn"));
+async function openTelemetryModal() {
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;">
+      <div>
+        <h2>Powered by Sarvam AI</h2>
+        <p class="muted small">Six models working together behind the scenes.</p>
+      </div>
+      <button class="btn icon sm" data-act="close-modal" aria-label="Close">${V.icon("x", "sm")}</button>
+    </div>
+    <div id="telBody"><div class="skeleton" style="height:120px;"></div></div>
+  `);
+  try {
+    const data = await api("/api/telemetry");
+    const prodHTML = (data.integrated_products || [])
+      .map((p) => {
+        const s = (data.summary || []).find((x) => x.product === p.name);
+        return `
+          <div class="tel-row">
+            <div style="display:flex;justify-content:space-between;gap:10px;">
+              <b>${esc(p.name)}</b>
+              <span class="${s ? "tel-ok" : "faint"}">${s ? `${s.calls} calls · ${s.avg_latency_ms} ms avg` : "Ready"}</span>
+            </div>
+            <div class="muted tiny"><code>${esc(p.model)}</code> — ${esc(p.role)}</div>
+          </div>`;
+      })
+      .join("");
+    const logsHTML = (data.logs || [])
+      .slice(0, 12)
+      .map(
+        (l) => `
+          <div class="tel-row">
+            <div style="display:flex;justify-content:space-between;gap:8px;">
+              <span><b>${esc(l.product)}</b> · <code>${esc(l.model)}</code></span>
+              <span class="${l.status_code === 200 ? "tel-ok" : "tel-bad"}">${l.status_code} · ${l.latency_ms} ms</span>
+            </div>
+            <div class="tiny faint">${esc(l.endpoint)} — ${esc(l.summary)}</div>
+          </div>`
+      )
+      .join("");
+    document.getElementById("telBody").innerHTML = `
+      ${prodHTML}
+      <h3 class="eyebrow" style="margin:20px 0 8px;">Recent live calls</h3>
+      ${logsHTML || `<p class="muted small">Log a meal or send a voice note to see live API calls here.</p>`}
+    `;
+  } catch (e) {
+    document.getElementById("telBody").innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+  }
+}
+
+// ─── Global Click & Input Delegation ────────────────────────────────────────
+
+document.addEventListener("input", (e) => {
+  const mId = e.target.dataset?.draftMember;
+  if (mId) state.composerDrafts[Number(mId)] = e.target.value;
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeDrawer();
+    closeModal();
+  }
+});
+
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  const act = btn.dataset.act;
+
+  try {
+    if (act === "open-drawer") {
+      await openDrawer(Number(btn.dataset.member));
+    } else if (act === "close-drawer") {
+      closeDrawer();
+    } else if (act === "close-modal") {
+      closeModal();
+    } else if (act === "open-member-app") {
+      state.memberId = Number(btn.dataset.member);
+      await switchMode("member");
+    } else if (act === "play-speech") {
+      await playSpeech(btn.dataset.key);
+    } else if (act === "toggle-brief") {
+      const cid = Number(btn.dataset.circle);
+      if (state.briefs[cid]) {
+        state.showBrief[cid] = !state.showBrief[cid];
+        render();
+        return;
+      }
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin dark"></span> Writing…`;
+      const res = await api(`/api/circles/${cid}/brief`, { method: "POST" });
+      state.briefs[cid] = res.brief;
+      state.showBrief[cid] = true;
+      render();
+    } else if (act === "toggle-composer") {
+      const mid = Number(btn.dataset.member);
+      state.openComposerMemberId = state.openComposerMemberId === mid ? null : mid;
+      render();
+    } else if (act === "send-inline-nudge") {
+      const cid = Number(btn.dataset.circle);
+      const mid = Number(btn.dataset.member);
+      const circle = currentCircle();
+      const txt = document.getElementById(`inlineTxt-${mid}`)?.value || "";
+      const voice = Boolean(document.getElementById(`inlineVoice-${mid}`)?.checked);
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin"></span> Sending…`;
+      const res = await sendNudgeRequest(cid, mid, circle?.overseer_name || "Guardian", txt, voice);
+      if (res) {
+        state.sentInline[mid] = res;
+        state.bootstrap = await api("/api/bootstrap");
+      }
+      render();
+    } else if (act === "resolve-alert") {
+      const aid = Number(btn.dataset.alert);
+      await api(`/api/alerts/${aid}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "resolved" }),
+      });
+      toast("Marked done.");
+      await loadBootstrap(true);
+    } else if (act === "cheer") {
+      const mid = Number(btn.dataset.member);
+      const mealId = Number(btn.dataset.meal);
+      const emoji = btn.dataset.emoji;
+      await api(`/api/members/${mid}/meals/${mealId}/cheer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emoji, by: currentCircle()?.overseer_name || "Guardian" }),
+      });
+      toast(`Sent ${emoji}`);
+      await loadBootstrap(true);
+    } else if (act === "refresh-analogy") {
+      const mid = Number(btn.dataset.member);
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin dark"></span>`;
+      await api(`/api/members/${mid}/analogies/refresh`, { method: "POST" });
+      await loadBootstrap(true);
+    } else if (act === "run-prism") {
+      const mid = Number(btn.dataset.member);
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin dark"></span>`;
+      const res = await api(`/api/members/${mid}/prism/check`, { method: "POST" });
+      toast(res.alert_created ? "Flagged for check-in." : "Health check updated.");
+      await loadBootstrap(true);
+    } else if (act === "refresh-supps") {
+      const mid = Number(btn.dataset.member);
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin dark"></span> Updating…`;
+      await api(`/api/members/${mid}/supplements/analyze`, { method: "POST" });
+      toast("Food-first plan updated.");
+      await loadBootstrap(true);
+    } else if (act === "send-drawer-nudge") {
+      const cid = Number(btn.dataset.circle);
+      const mid = Number(btn.dataset.member);
+      const sender = btn.dataset.sender;
+      const txt = document.getElementById("drawerNudgeTxt")?.value || "";
+      const voice = Boolean(document.getElementById("drawerNudgeVoice")?.checked);
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin"></span> Sending…`;
+      const res = await sendNudgeRequest(cid, mid, sender, txt, voice);
+      if (res) document.getElementById("drawerNudgeTxt").value = "";
+      await loadBootstrap(true);
+    } else if (act === "add-challenge") {
+      const cid = Number(btn.dataset.circle);
+      const mid = Number(btn.dataset.member);
+      const title = document.getElementById("newChalTitle")?.value?.trim();
+      if (!title) return toast("Add a short goal first.", true);
+      await api(`/api/circles/${cid}/challenges`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          member_id: mid,
+          title,
+          description: document.getElementById("newChalTip")?.value?.trim() || "",
+          target_count: Number(document.getElementById("newChalTarget")?.value || 3),
+          xp_reward: 100,
+        }),
+      });
+      toast("Goal assigned.");
+      await loadBootstrap(true);
+    } else if (act === "add-water") {
+      const mid = Number(btn.dataset.member);
+      await api(`/api/members/${mid}/hydration`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount_ml: 250 }),
+      });
+      toast("Added 250 ml water.");
+      await loadBootstrap(true);
+    } else if (act === "chip") {
+      await sendMemberText(btn.dataset.text, "text", "auto");
+    } else if (act === "send-member") {
+      const inp = document.getElementById("memberInput");
+      if (inp && inp.value.trim()) {
+        const val = inp.value;
+        inp.value = "";
+        await sendMemberText(val, "text", "auto");
+      }
+    } else if (act === "toggle-mic") {
+      await toggleMic();
+    } else if (act === "confirm-draft") {
+      const mid = Number(btn.dataset.member);
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin"></span> Logging…`;
+      const res = await api(`/api/members/${mid}/meals/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      state.memberDetail = res.member;
+      state.recentWin = {
+        mealName: res.meal.meal_name,
+        xp: res.gamification.xp_gained,
+        streak: res.gamification.streak_days,
+        alert: Boolean(res.prism?.alert_created),
+      };
+      state.bootstrap = await api("/api/bootstrap");
+      render();
+      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    } else if (act === "progress-chal") {
+      const id = Number(btn.dataset.chal);
+      const res = await api(`/api/challenges/${id}/progress`, { method: "POST" });
+      toast(res.status === "completed" ? "Goal complete!" : "Nice — logged +1.");
+      await loadBootstrap(true);
+    }
+  } catch (err) {
+    toast(err.message, true);
+    render();
+    if (state.drawerMemberId) renderDrawer();
+  }
+});
+
+// ─── Wire Static Controls ───────────────────────────────────────────────────
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".seg button[data-mode]").forEach((b) => {
+    b.addEventListener("click", () => switchMode(b.dataset.mode));
+  });
+  document.getElementById("scrim").addEventListener("click", closeDrawer);
+  document.getElementById("modalScrim").addEventListener("click", (e) => {
+    if (e.target.id === "modalScrim") closeModal();
+  });
+  document.getElementById("btnAdd").addEventListener("click", openAddModal);
+  document.getElementById("btnTelemetry").addEventListener("click", openTelemetryModal);
+
+  loadBootstrap(false).catch((e) => toast(`Could not load data: ${e.message}`, true));
 });

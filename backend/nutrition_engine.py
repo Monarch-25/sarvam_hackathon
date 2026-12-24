@@ -580,6 +580,11 @@ async def run_prism_check(member_id: int, latest_meal: Optional[dict[str, Any]] 
             rec_action = "Review today's meals and send a gentle supportive check-in nudge."
 
         supps = summary.get("last_supplements") or _fallback_supplements_for_risk(rc, summary["diet_type"])
+        # One active alert per member: retire older ones so overseers never see duplicates.
+        conn.execute(
+            "UPDATE alerts SET status = 'resolved' WHERE member_id = ? AND status = 'active'",
+            (member_id,),
+        )
         cur = conn.execute(
             """
             INSERT INTO alerts (

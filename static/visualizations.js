@@ -1,393 +1,216 @@
 /**
- * Custom crisp SVG visualizers for AaharSaathi (zero fragile external chart dependencies).
- * Includes: Macro Rings, 7-Day Trend Chart, Coin-Flip Rarity Ladder, Tangible Sugar Cubes
- * & Protein Bricks, Staircase Effort, and Sarvam Prism Calibrated Probability Bars.
+ * AaharSaathi v2 view helpers: icons, plain-language "humanize" layer, meters, charts.
+ * Rule: every number we show comes with a human-scale analogy next to it.
  */
-
 window.AaharViz = (() => {
-  function esc(str) {
-    return String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
+  const esc = (s) =>
+    String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-  function ringSVG(value, target, color, label, unit, size = 84, warnOver = false) {
-    const safeTarget = Math.max(Number(target) || 1, 1);
-    const ratio = (Number(value) || 0) / safeTarget;
-    const pct = Math.min(1, Math.max(0, ratio));
-    const strokeW = 8;
-    const r = (size - strokeW) / 2;
-    const circ = 2 * Math.PI * r;
-    const dashOffset = circ * (1 - pct);
-    const activeColor = warnOver && ratio > 1 ? "#DC2626" : color;
-    const pctLabel = Math.round(ratio * 100);
-
-    return `
-      <div class="ring-item">
-        <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-label="${esc(label)} ${pctLabel}%">
-          <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#EAE4DA" stroke-width="${strokeW}" />
-          <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${activeColor}"
-                  stroke-width="${strokeW}" stroke-linecap="round"
-                  stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}"
-                  transform="rotate(-90 ${size / 2} ${size / 2})" />
-          <text x="50%" y="48%" dominant-baseline="middle" text-anchor="middle" class="ring-val">${Math.round(value)}</text>
-          <text x="50%" y="66%" dominant-baseline="middle" text-anchor="middle" class="ring-unit">/${Math.round(safeTarget)}${esc(unit)}</text>
-        </svg>
-        <div class="ring-label ${warnOver && ratio > 1 ? "text-danger" : ""}">${esc(label)} <span class="ring-pct">${pctLabel}%</span></div>
-      </div>
-    `;
-  }
-
-  function renderMacroRings(member) {
-    const t = member.today_totals || {};
-    const tgt = member.targets || {};
-    return `
-      <div class="rings-grid">
-        ${ringSVG(t.calories, tgt.calories, "#0F766E", "Calories", "", 92, true)}
-        ${ringSVG(t.protein_g, tgt.protein_g, "#2563EB", "Protein", "g", 92, false)}
-        ${ringSVG(t.carbs_g, tgt.carbs_g, "#D97706", "Carbs", "g", 92, false)}
-        ${ringSVG(t.fat_g, tgt.fat_g, "#7C3AED", "Fat", "g", 92, false)}
-        ${ringSVG(t.fiber_g, tgt.fiber_g, "#059669", "Fiber", "g", 92, false)}
-        ${ringSVG(t.sugar_g, tgt.sugar_g, "#E07A5F", "Sugar Limit", "g", 92, true)}
-      </div>
-    `;
-  }
-
-  function render7DayChart(history, targets) {
-    if (!history || !history.length) return `<p class="muted">No trend data yet.</p>`;
-    const width = 620;
-    const height = 220;
-    const padL = 44;
-    const padR = 16;
-    const padT = 22;
-    const padB = 34;
-    const chartW = width - padL - padR;
-    const chartH = height - padT - padB;
-    const calTarget = Math.max(Number(targets.calories) || 2000, 1);
-    const protTarget = Math.max(Number(targets.protein_g) || 80, 1);
-    const maxCal = Math.max(calTarget * 1.15, ...history.map((d) => Number(d.calories) || 0), 100);
-    const step = chartW / history.length;
-    const barW = Math.min(34, step * 0.42);
-    const targetY = padT + chartH - (calTarget / maxCal) * chartH;
-
-    let bars = "";
-    const protPoints = [];
-    history.forEach((d, i) => {
-      const cx = padL + i * step + step / 2;
-      const calVal = Number(d.calories) || 0;
-      const barH = Math.max(2, (calVal / maxCal) * chartH);
-      const y = padT + chartH - barH;
-      const isToday = i === history.length - 1;
-      const fill = isToday ? "#0F766E" : "#99CBC4";
-      bars += `
-        <g class="chart-bar-group">
-          <title>${esc(d.label)}: ${Math.round(calVal)} kcal · ${d.protein_g}g protein · ${d.sugar_g}g sugar</title>
-          <rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="6" fill="${fill}" />
-          <text x="${cx.toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" class="chart-val">${Math.round(calVal)}</text>
-          <text x="${cx.toFixed(1)}" y="${height - 10}" text-anchor="middle" class="chart-axis ${isToday ? "chart-axis-today" : ""}">${esc(d.label)}</text>
-        </g>
-      `;
-
-      // Scale protein line proportionally against cal target height band
-      const pRatio = Math.min(1.15, (Number(d.protein_g) || 0) / protTarget);
-      const py = padT + chartH - pRatio * chartH * 0.85;
-      protPoints.push({ x: cx, y: py, val: d.protein_g });
-    });
-
-    const linePath = protPoints.map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-    const dots = protPoints
-      .map(
-        (p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="#2563EB" stroke="#fff" stroke-width="2"><title>Protein: ${p.val}g</title></circle>`
-      )
-      .join("");
-
-    return `
-      <div class="chart-wrap">
-        <div class="chart-legend">
-          <span><i class="dot" style="background:#0F766E"></i> Calories (kcal)</span>
-          <span><i class="dot" style="background:#2563EB"></i> Protein % of Target</span>
-          <span><i class="dot-line"></i> Daily Calorie Target (${calTarget})</span>
-        </div>
-        <svg viewBox="0 0 ${width} ${height}" class="responsive-svg" role="img" aria-label="7-day calories and protein chart">
-          <line x1="${padL}" y1="${targetY.toFixed(1)}" x2="${width - padR}" y2="${targetY.toFixed(1)}" stroke="#E07A5F" stroke-width="1.5" stroke-dasharray="5 5" />
-          <text x="${padL - 6}" y="${(targetY + 4).toFixed(1)}" text-anchor="end" class="chart-target-lbl">Goal</text>
-          <line x1="${padL}" y1="${padT + chartH}" x2="${width - padR}" y2="${padT + chartH}" stroke="#E5DFD3" stroke-width="1.5" />
-          ${bars}
-          <path d="${linePath}" fill="none" stroke="#2563EB" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
-          ${dots}
-        </svg>
-      </div>
-    `;
-  }
-
-  function rarityInfo(days) {
-    const d = Math.max(0, Math.min(60, Number(days) || 0));
-    const odds = Math.pow(2, d);
-    let story = "";
-    let tier = "";
-    if (d === 0) {
-      tier = "Starting Line";
-      story = "Log one meal to start flipping your winning streak coin!";
-    } else if (d <= 2) {
-      tier = "First Spark";
-      story = `Getting heads ${d} time${d > 1 ? "s" : ""} straight (1 in ${odds}). Every big habit starts here.`;
-    } else if (d <= 5) {
-      tier = "Momentum Builder";
-      story = `Like flipping ${d} straight heads (1 in ${odds}) — harder than picking the winning suit twice in a row!`;
-    } else if (d <= 9) {
-      tier = "Rare Consistency";
-      story = `Like flipping ${d} straight heads (1 in ${odds.toLocaleString()}) — beating odds tougher than guessing a random birthday in a year!`;
-    } else if (d <= 14) {
-      tier = "Outlier Discipline";
-      story = `Flipping ${d} straight heads (1 in ${odds.toLocaleString()}) — rarer than spotting a four-leaf clover on your very first glance!`;
-    } else if (d <= 21) {
-      tier = "Elite Consistency";
-      story = `Flipping ${d} straight heads (1 in ${odds.toLocaleString()}) — harder than picking one exact seat in a packed cricket stadium!`;
-    } else if (d <= 30) {
-      tier = "Extraordinary Streak";
-      story = `Flipping ${d} straight heads (1 in ${odds.toLocaleString()}) — roughly like winning back-to-back citywide raffles!`;
-    } else {
-      tier = "Outside Everyday Odds";
-      story = `Flipping ${d} straight heads (1 in ${odds.toLocaleString()}) — like the user's 100-σ coin-flip intuition: pure compounding lifestyle mastery!`;
-    }
-    return { d, odds, tier, story };
-  }
-
-  function renderRarityLadderSVG(actualStreak, previewDays) {
-    const info = rarityInfo(previewDays);
-    const milestones = [1, 3, 7, 14, 21, 30, 45, 60];
-    const width = 620;
-    const height = 148;
-    const padX = 34;
-    const barW = width - padX * 2;
-    const pct = Math.min(1, previewDays / 60);
-
-    const nodes = milestones
-      .map((m) => {
-        const x = padX + (m / 60) * barW;
-        const reached = previewDays >= m;
-        const isActual = actualStreak === m;
-        return `
-          <g>
-            <line x1="${x}" y1="62" x2="${x}" y2="74" stroke="${reached ? "#0F766E" : "#D6CEC2"}" stroke-width="2" />
-            <circle cx="${x}" cy="56" r="${isActual ? 9 : 6}" fill="${reached ? "#0F766E" : "#E5DFD3"}" stroke="${isActual ? "#FDE68A" : "#fff"}" stroke-width="2.5" />
-            <text x="${x}" y="92" text-anchor="middle" class="ladder-lbl ${reached ? "ladder-lbl-active" : ""}">${m}d</text>
-            <text x="${x}" y="108" text-anchor="middle" class="ladder-sub">2^${m}</text>
-          </g>
-        `;
-      })
-      .join("");
-
-    const markerX = padX + pct * barW;
-    const coinShow = Math.min(previewDays, 12);
-    const coins = Array.from({ length: coinShow }, (_, i) => `<span class="coin-chip">H</span>`).join("") +
-      (previewDays > 12 ? `<span class="coin-more">+${previewDays - 12} more heads!</span>` : "");
-
-    return `
-      <div class="rarity-card">
-        <div class="rarity-top">
-          <div>
-            <span class="badge-tier">${esc(info.tier)}</span>
-            <h4>${previewDays}-Day Streak ≈ <span class="odds-highlight">1 in ${info.odds.toLocaleString()}</span></h4>
-          </div>
-          <div class="coin-strip" aria-label="Coin flip streak">${coins}</div>
-        </div>
-        <svg viewBox="0 0 ${width} ${height}" class="responsive-svg">
-          <defs>
-            <linearGradient id="rarityGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#99F6E4" />
-              <stop offset="50%" stop-color="#0F766E" />
-              <stop offset="100%" stop-color="#E07A5F" />
-            </linearGradient>
-          </defs>
-          <rect x="${padX}" y="52" width="${barW}" height="8" rx="4" fill="#ECE6DC" />
-          <rect x="${padX}" y="52" width="${(barW * pct).toFixed(1)}" height="8" rx="4" fill="url(#rarityGrad)" />
-          ${nodes}
-          <polygon points="${markerX - 6},24 ${markerX + 6},24 ${markerX},35" fill="#E07A5F" />
-          <text x="${Math.min(width - 44, Math.max(44, markerX))}" y="18" text-anchor="middle" class="ladder-marker">
-            ${previewDays === actualStreak ? `Current: ${previewDays}d` : `What if: ${previewDays}d`}
-          </text>
-          <text x="${width / 2}" y="136" text-anchor="middle" class="ladder-note">
-            Exponential rarity: every single day you stay consistent DOUBLES how extraordinary your streak is!
-          </text>
-        </svg>
-        <p class="rarity-story">${esc(info.story)}</p>
-      </div>
-    `;
-  }
-
-  function renderTangibleUnitsSVG(analogies) {
-    const u = (analogies && analogies.tangible_units) || {};
-    const sugarCubes = Math.round(u.sugar_cubes || 0);
-    const limitCubes = Math.round(u.sugar_limit_cubes || 8);
-    const displaySugar = Math.min(Math.max(sugarCubes, limitCubes), 30);
-
-    let cubesHTML = "";
-    for (let i = 0; i < displaySugar; i++) {
-      const isFilled = i < sugarCubes;
-      const isExcess = i >= limitCubes && isFilled;
-      cubesHTML += `<div class="sugar-cube ${isFilled ? (isExcess ? "excess" : "filled") : "empty"}" title="1 sugar cube ≈ 4g"></div>`;
-    }
-    const extraSugarNote = sugarCubes > 30 ? `<span class="tiny-pill danger">+${sugarCubes - 30} more!</span>` : "";
-
-    const doneBricks = Math.min(u.protein_bricks_done || 0, 20);
-    const tgtBricks = Math.min(Math.max(u.protein_bricks_target || 7, doneBricks), 20);
-    let bricksHTML = "";
-    for (let i = 0; i < tgtBricks; i++) {
-      bricksHTML += `<div class="protein-brick ${i < doneBricks ? "built" : "gap"}" title="1 brick = 10g protein">10g</div>`;
-    }
-
-    const eq = u.protein_equivalents || {};
-    const glassesDone = Math.round(u.water_glasses_done || 0);
-    const glassesTarget = Math.min(Math.max(u.water_glasses_target || 10, glassesDone), 16);
-    let glassesHTML = "";
-    for (let i = 0; i < glassesTarget; i++) {
-      glassesHTML += `<div class="water-glass ${i < glassesDone ? "full" : ""}" title="250ml glass"></div>`;
-    }
-
-    return `
-      <div class="tangible-grid">
-        <div class="tangible-box">
-          <div class="tangible-head">
-            <strong>🍬 Sugar Cubes (4g each)</strong>
-            <span class="${u.excess_sugar_g > 0 ? "text-danger" : "text-ok"}">${u.sugar_cubes} / ${u.sugar_limit_cubes} cubes</span>
-          </div>
-          <div class="cubes-wrap">${cubesHTML}${extraSugarNote}</div>
-          <p class="tangible-caption">
-            ${u.excess_sugar_g > 0
-              ? `<strong>${u.excess_sugar_g}g over limit</strong> — red cubes show the extra glucose load to walk off.`
-              : `Within your daily cube budget! Great glycemic calm.`}
-          </p>
-        </div>
-
-        <div class="tangible-box">
-          <div class="tangible-head">
-            <strong>🧱 Protein Bricks (10g each)</strong>
-            <span>${u.protein_bricks_done} / ${u.protein_bricks_target} built</span>
-          </div>
-          <div class="bricks-wrap">${bricksHTML}</div>
-          <p class="tangible-caption">
-            ${u.protein_gap_g > 0
-              ? `Gap of <strong>${u.protein_gap_g}g</strong> ≈ <strong>${eq.boiled_eggs} boiled eggs</strong>, <strong>${eq.paneer_g}g paneer</strong>, or <strong>${eq.dal_katoris} katori dal</strong>.`
-              : `Target hit! Every muscle-repair brick is stacked for today.`}
-          </p>
-        </div>
-
-        <div class="tangible-box">
-          <div class="tangible-head">
-            <strong>💧 Hydration Glasses (250ml)</strong>
-            <span>${u.water_glasses_done} / ${u.water_glasses_target} glasses</span>
-          </div>
-          <div class="glasses-wrap">${glassesHTML}</div>
-          <p class="tangible-caption">Tap <strong>+250ml Water</strong> anytime in Member Studio to fill the next glass.</p>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderEffortAndProjection(analogies) {
-    const eff = (analogies && analogies.effort_analogy) || {};
-    const proj = (analogies && analogies.projection_30d) || {};
-    const steps = Math.min(Math.max(eff.flights_stairs || 0, 0), 12);
-    let stairsSVG = "";
-    for (let i = 0; i < Math.max(steps, 1); i++) {
-      const h = 14 + i * 7;
-      const x = 18 + i * 20;
-      const y = 104 - h;
-      stairsSVG += `<rect x="${x}" y="${y}" width="18" height="${h}" rx="3" fill="${steps > 0 ? "#E07A5F" : "#CBD5E1"}" opacity="${steps > 0 ? 0.45 + (i / 14) : 0.4}" />`;
-    }
-
-    return `
-      <div class="effort-grid">
-        <div class="tangible-box">
-          <div class="tangible-head"><strong>🪜 Real-World Effort Scale</strong></div>
-          <div class="effort-row">
-            <svg viewBox="0 0 280 112" class="effort-svg">${stairsSVG}</svg>
-            <div class="effort-metrics">
-              <div class="eff-stat"><strong>${eff.flights_stairs || 0}</strong><span>flights of stairs</span></div>
-              <div class="eff-stat"><strong>${eff.brisk_walk_min || 0}m</strong><span>brisk walk</span></div>
-              <div class="eff-stat"><strong>${eff.cricket_sprints || 0}</strong><span>pitch sprints</span></div>
-            </div>
-          </div>
-          <p class="tangible-caption">${esc(eff.headline || "")}</p>
-        </div>
-
-        <div class="tangible-box">
-          <div class="tangible-head"><strong>📅 30-Day Compounding Lens</strong></div>
-          <div class="proj-numbers">
-            <div class="proj-pill"><strong>${proj.monthly_protein_kg || 0} kg</strong><span>monthly protein bricks</span></div>
-            <div class="proj-pill"><strong>${proj.monthly_sugar_kg || 0} kg</strong><span>30-day sugar pace</span></div>
-            <div class="proj-pill ${Math.abs(proj.cal_delta || 0) > 400 ? "warn" : ""}"><strong>${proj.cal_delta >= 0 ? "+" : ""}${proj.cal_delta || 0}</strong><span>kcal/day delta</span></div>
-          </div>
-          <p class="tangible-caption">${esc(proj.headline || "")}</p>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderPrismRiskBars(prism) {
-    if (!prism) return `<p class="muted">No Sarvam Prism scan yet. Log a meal or run a live check.</p>`;
-    const concernPct = Math.round((Number(prism.immediate_concern) || 0) * 100);
-    const urgScore = Number(prism.urgency_score || 0);
-    const urgPct = Math.min(100, (urgScore / 4) * 100);
-    const concernColor = concernPct >= 65 ? "#DC2626" : concernPct >= 40 ? "#D97706" : "#0F766E";
-
-    const labelMap = {
-      glycemic_spike: "Glycemic Spike",
-      protein_deficit: "Protein Deficit",
-      calorie_deficit: "Calorie Deficit",
-      sodium_excess: "Sodium Excess",
-      micronutrient_gap: "Micronutrient Gap",
-      balanced: "Balanced & Safe",
-    };
-
-    const probs = Object.entries(prism.risk_probabilities || {}).sort((a, b) => b[1] - a[1]);
-    const barsHTML = probs
-      .map(([k, v]) => {
-        const p = Math.round(Number(v) * 100);
-        const col = k === "balanced" ? "#0F766E" : k === prism.risk_category ? "#E07A5F" : "#94A3B8";
-        return `
-          <div class="prob-row">
-            <span class="prob-name">${esc(labelMap[k] || k)}</span>
-            <div class="prob-track"><div class="prob-fill" style="width:${Math.max(2, p)}%;background:${col}"></div></div>
-            <span class="prob-val">${p}%</span>
-          </div>
-        `;
-      })
-      .join("");
-
-    return `
-      <div class="prism-panel">
-        <div class="prism-kpis">
-          <div class="prism-kpi">
-            <span class="kpi-label">Immediate Concern (<code>noul</code>)</span>
-            <strong style="color:${concernColor}">${concernPct}%</strong>
-            <div class="mini-track"><div class="mini-fill" style="width:${concernPct}%;background:${concernColor}"></div></div>
-          </div>
-          <div class="prism-kpi">
-            <span class="kpi-label">Urgency Score (<code>0–4</code>)</span>
-            <strong>${urgScore.toFixed(2)} / 4.0</strong>
-            <div class="mini-track"><div class="mini-fill" style="width:${urgPct}%;background:${urgScore >= 2.2 ? "#DC2626" : "#0F766E"}"></div></div>
-          </div>
-          <div class="prism-kpi">
-            <span class="kpi-label">Primary Category (<code>choice</code>)</span>
-            <strong class="cat-badge">${esc(labelMap[prism.risk_category] || prism.risk_category)}</strong>
-          </div>
-        </div>
-        <div class="prob-list">${barsHTML}</div>
-      </div>
-    `;
-  }
-
-  return {
-    renderMacroRings,
-    render7DayChart,
-    renderRarityLadderSVG,
-    renderTangibleUnitsSVG,
-    renderEffortAndProjection,
-    renderPrismRiskBars,
-    rarityInfo,
+  const ICONS = {
+    mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/>',
+    stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+    camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+    send: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    chev: '<path d="M9 6l6 6-6 6"/>',
+    flame: '<path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-8.5z"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    play: '<path d="M8 5.5v13l11-6.5z"/>',
+    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
+    vol: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/>',
+    heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
   };
+  const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+
+  const LANG = {
+    "en-IN": { label: "English", hello: "Hi" },
+    "hi-IN": { label: "हिन्दी", hello: "नमस्ते" },
+    "ta-IN": { label: "தமிழ்", hello: "வணக்கம்" },
+    "te-IN": { label: "తెలుగు", hello: "నమస్కారం" },
+    "kn-IN": { label: "ಕನ್ನಡ", hello: "ನಮಸ್ಕಾರ" },
+    "ml-IN": { label: "മലയാളം", hello: "നമസ്കാരം" },
+    "mr-IN": { label: "मराठी", hello: "नमस्कार" },
+    "bn-IN": { label: "বাংলা", hello: "নমস্কার" },
+    "gu-IN": { label: "ગુજરાતી", hello: "નમસ્તે" },
+    "pa-IN": { label: "ਪੰਜਾਬੀ", hello: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ" },
+    "od-IN": { label: "ଓଡ଼ିଆ", hello: "ନମସ୍କାର" },
+  };
+  const langLabel = (c) => (LANG[c] || {}).label || c;
+  const hello = (c) => (LANG[c] || {}).hello || "Hi";
+
+  const firstName = (name) => String(name || "").split(" (")[0].trim();
+  const initials = (name) => {
+    const inner = /\(([^)]+)\)/.exec(name || "");
+    const base = inner ? inner[1] : firstName(name);
+    return base.slice(0, 1).toUpperCase();
+  };
+  const avatar = (m, size = "") =>
+    `<div class="av ${size}" style="background:${esc(m.avatar_bg || "#EFE9DD")}" aria-hidden="true">${esc(initials(m.name))}</div>`;
+
+  const r0 = (n) => Math.round(Number(n) || 0);
+  const fmt = (n) => r0(n).toLocaleString("en-IN");
+
+  // ── Status: exactly three states ──────────────────────────
+  function statusOf(m, alerts) {
+    if ((alerts || []).some((a) => a.member_id === m.id)) return { key: "alert", label: "Needs you" };
+    const p = m.last_prism || {};
+    const t = m.today_totals || {};
+    const g = m.targets || {};
+    const sugarOver = (t.sugar_g || 0) > (g.sugar_g || 999);
+    if ((p.immediate_concern || 0) >= 0.35 || sugarOver || (p.risk_category && p.risk_category !== "balanced" && (p.urgency_score || 0) >= 1.4))
+      return { key: "watch", label: "Keep an eye" };
+    return { key: "ok", label: "On track" };
+  }
+
+  // ── Plain-language headline + analogy for an alert ─────────
+  function explainAlert(a, m) {
+    const t = m.today_totals || {};
+    const g = m.targets || {};
+    const n = firstName(m.name);
+    switch (a.risk_category) {
+      case "glycemic_spike": {
+        const s = r0(t.sugar_g), lim = r0(g.sugar_g) || 30;
+        const extraKcal = Math.max(0, s - lim) * 4;
+        return {
+          head: `${n}'s sugar is at ${s} g today, ${(s / lim).toFixed(1)}× the ${lim} g limit.`,
+          analogy: `That's about ${r0(s / 4)} sugar cubes. Walking off the extra would take roughly ${r0(extraKcal / 4.5)} minutes.`,
+          message: `${n}, I saw the sweets today. Could you take a gentle 15-minute walk after dinner and keep dinner light, maybe dal and sabzi? So proud of your streak!`,
+        };
+      }
+      case "calorie_deficit": {
+        const c = r0(t.calories), tg = r0(g.calories);
+        const meals = Math.max(1, Math.round(((tg - c) / 600) * 2) / 2);
+        return {
+          head: `${n} has eaten only ${fmt(c)} of ${fmt(tg)} kcal so far.`,
+          analogy: `That's about ${meals} full meal${meals === 1 ? "" : "s"} short, with only ${r0(t.protein_g)} g of protein to recover on.`,
+          message: `${n}, great effort this morning! Please have a proper meal now: rice, dal or eggs, and some nimbu paani. Your body needs the fuel to recover.`,
+        };
+      }
+      case "protein_deficit": {
+        const gap = Math.max(0, r0(g.protein_g) - r0(t.protein_g));
+        return {
+          head: `${n} is ${gap} g short on protein today.`,
+          analogy: `About ${Math.ceil(gap / 6)} boiled eggs or ${r0((gap / 18) * 100)} g of paneer would close the gap.`,
+          message: `${n}, you're doing well today. Could you add some paneer, eggs or a bowl of dal with curd to your next meal?`,
+        };
+      }
+      case "sodium_excess": {
+        const mg = r0(t.sodium_mg);
+        return {
+          head: `${n}'s salt intake is high today (${fmt(mg)} mg sodium).`,
+          analogy: `That's roughly ${(mg / 2300).toFixed(1)} teaspoons of salt.`,
+          message: `${n}, today was a bit salty. Please drink a few extra glasses of water and keep dinner light and home-cooked.`,
+        };
+      }
+      default:
+        return {
+          head: a.summary,
+          analogy: a.recommended_action,
+          message: `${n}, just checking in. How are you feeling today? Remember to eat well and drink enough water.`,
+        };
+    }
+  }
+
+  // ── Meters with analogy captions ──────────────────────────
+  function meters(m) {
+    const t = m.today_totals || {};
+    const g = m.targets || {};
+    const cal = r0(t.calories), calT = r0(g.calories) || 1;
+    const p = r0(t.protein_g), pT = r0(g.protein_g) || 1;
+    const s = r0(t.sugar_g), sT = r0(g.sugar_g) || 1;
+    const pGap = Math.max(0, pT - p);
+    const calCap = cal <= calT ? `${fmt(calT - cal)} kcal left for today` : `${fmt(cal - calT)} kcal over target`;
+    const pCap = pGap > 0 ? `≈ ${Math.ceil(pGap / 6)} boiled eggs to go` : "Goal reached";
+    const sOver = s > sT;
+    const sCap = sOver ? `${r0(s / 4)} sugar cubes, ${(s / sT).toFixed(1)}× the limit` : `${r0(s / 4)} of ${r0(sT / 4)} sugar cubes used`;
+    const row = (label, v, tgt, unit, fillCls, cap, capCls = "") => `
+      <div class="meter">
+        <div class="meter-top"><span>${label}</span><b>${fmt(v)}<small> / ${fmt(tgt)}${unit}</small></b></div>
+        <div class="track"><div class="fill ${fillCls}" style="width:${Math.min(100, (v / tgt) * 100)}%"></div></div>
+        <div class="meter-cap ${capCls}">${cap}</div>
+      </div>`;
+    return (
+      row("Calories", cal, calT, " kcal", "", calCap) +
+      row("Protein", p, pT, " g", "protein", pCap) +
+      row("Sugar", s, sT, " g", sOver ? "alert" : "watch", sCap, sOver ? "alert" : "")
+    );
+  }
+
+  function miniMeter(label, v, tgt, cls) {
+    const pct = Math.min(100, ((Number(v) || 0) / Math.max(Number(tgt) || 1, 1)) * 100);
+    return `<div class="meter-mini"><div class="lbl"><span>${label}</span><b>${fmt(v)}/${fmt(tgt)}</b></div><div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div></div>`;
+  }
+
+  // ── Streak rarity ─────────────────────────────────────────
+  function rarity(days) {
+    const d = Math.max(0, Math.min(60, r0(days)));
+    const odds = Math.pow(2, d);
+    let story;
+    if (d === 0) story = "Log one meal to start the streak.";
+    else if (d <= 3) story = `Like calling a coin toss right ${d} time${d > 1 ? "s" : ""} in a row.`;
+    else if (d <= 6) story = "Rarer than rolling the exact number you want on a die.";
+    else if (d <= 9) story = "Rarer than guessing a stranger's birthday on the first try.";
+    else if (d <= 14) story = "Rarer than finding a four-leaf clover on your very first look.";
+    else if (d <= 21) story = "Like picking the one winning seat in a packed cricket stadium.";
+    else if (d <= 30) story = "Like winning a city-wide lottery, twice.";
+    else story = "Statistically, this is no longer luck. It's who you are now.";
+    return { d, odds, story, label: odds >= 1e9 ? `1 in ${(odds / 1e9).toFixed(1)} billion` : odds >= 1e6 ? `1 in ${(odds / 1e6).toFixed(1)} million` : `1 in ${odds.toLocaleString("en-IN")}` };
+  }
+
+  function coins(d) {
+    const shown = Math.min(d, 21);
+    let html = "";
+    for (let i = 0; i < shown; i++) html += `<span class="coin" style="animation-delay:${i * 18}ms"></span>`;
+    if (d > shown) html += `<span class="coin-more">+${d - shown} more</span>`;
+    return html;
+  }
+
+  // ── 7-day bar chart (pure HTML, no overlap) ──────────────
+  function barChart(history, key, target, label, unit) {
+    const vals = history.map((h) => Number(h[key]) || 0);
+    const max = Math.max(target * 1.2, ...vals, 1);
+    const goalPct = (target / max) * 100;
+    const bars = history
+      .map((h, i) => {
+        const v = vals[i];
+        const isToday = i === history.length - 1;
+        const over = key === "calories" ? v > target * 1.1 : false;
+        return `<div class="bar ${isToday ? "today" : over ? "over" : ""}" style="height:${(v / max) * 100}%" title="${esc(h.label)}: ${fmt(v)}${unit}"></div>`;
+      })
+      .join("");
+    const xs = history.map((h, i) => `<span class="${i === history.length - 1 ? "today" : ""}">${esc(h.label)}</span>`).join("");
+    const avg = vals.reduce((a, b) => a + b, 0) / Math.max(vals.filter((v) => v > 0).length, 1);
+    return `
+      <div class="chart-title"><span>${label}</span><span class="faint">avg ${fmt(avg)}${unit} · goal ${fmt(target)}${unit}</span></div>
+      <div class="chart"><div class="goal" style="bottom:${goalPct}%"><span>goal</span></div>${bars}</div>
+      <div class="chart-x">${xs}</div>`;
+  }
+
+  // ── Prism probabilities (shown only inside "Why?") ───────
+  const RISK = {
+    glycemic_spike: "Sugar spike",
+    protein_deficit: "Low protein",
+    calorie_deficit: "Under-eating",
+    sodium_excess: "Too much salt",
+    micronutrient_gap: "Low fibre & micronutrients",
+    balanced: "Balanced",
+  };
+  function prismBars(p) {
+    if (!p) return `<p class="faint small">Not assessed yet.</p>`;
+    const rows = Object.entries(p.risk_probabilities || {})
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => {
+        const pct = r0(v * 100);
+        const cls = k === "balanced" ? "ok" : k === p.risk_category ? "alert" : "";
+        return `<div class="pbar"><span>${RISK[k] || k}</span><div class="track"><div class="fill ${cls}" style="width:${Math.max(2, pct)}%;${cls ? "" : "background:var(--line-2)"}"></div></div><b>${pct}%</b></div>`;
+      })
+      .join("");
+    return `
+      <p class="prism-note">Assessed by <b>Sarvam Prism</b>, a calibrated decision model. It's ${r0((p.immediate_concern || 0) * 100)}% likely this needs your attention today, with urgency ${Number(p.urgency_score || 0).toFixed(1)} on a 0–4 scale.</p>
+      ${rows}`;
+  }
+
+  return { esc, icon, langLabel, hello, firstName, avatar, fmt, r0, statusOf, explainAlert, meters, miniMeter, rarity, coins, barChart, prismBars, RISK };
 })();

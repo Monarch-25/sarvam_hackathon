@@ -1,6 +1,8 @@
 config.md
 .env
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 __pycache__/
 *.pyc
