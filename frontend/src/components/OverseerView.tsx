@@ -60,6 +60,8 @@ interface OverseerViewProps {
   onRefresh: () => Promise<void>;
 }
 
+type StatusFilter = "all" | "alert" | "watch" | "ok";
+
 function StatusDot({ status }: { status: { key: "ok" | "watch" | "alert"; label: string } }) {
   const dotColor =
     status.key === "alert"
@@ -75,7 +77,9 @@ function StatusDot({ status }: { status: { key: "ok" | "watch" | "alert"; label:
         : "text-[#22C57E]";
 
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${textColor}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${textColor}`}
+    >
       <span className={`size-1.5 rounded-full ${dotColor}`} />
       {status.label}
     </span>
@@ -108,12 +112,59 @@ function MacroCell({
         {fmt(target)}
         {unit}
       </div>
-      <Progress
-        value={pct}
-        className={`h-1.5 bg-white/[0.07] ${indicatorClass}`}
-      />
+      <Progress value={pct} className={`h-1.5 bg-white/[0.07] ${indicatorClass}`} />
     </div>
   );
+}
+
+function getQuickPresets(riskCategory: string, name: string) {
+  const n = firstName(name);
+  if (riskCategory === "glycemic_spike") {
+    return [
+      {
+        label: "Gentle 15-min walk",
+        text: `${n}, could you take a gentle 15-minute walk after tea and drink a glass of water?`,
+      },
+      {
+        label: "Light dal & sabzi dinner",
+        text: `${n}, let's keep tonight's dinner light with dal, sabzi and curd — proud of your streak!`,
+      },
+      {
+        label: "Warm check-in",
+        text: `Just checking in on you, ${n}. Hope you're feeling good today — stay hydrated!`,
+      },
+    ];
+  }
+  if (riskCategory === "calorie_deficit") {
+    return [
+      {
+        label: "Grab recovery meal",
+        text: `${n}, great work today! Please grab a proper meal with rice, dal, or eggs right now.`,
+      },
+      {
+        label: "Protein + nimbu paani",
+        text: `${n}, don't skip post-workout fuel — have a protein snack and nimbu paani with salt.`,
+      },
+      {
+        label: "Quick check-in",
+        text: `Hey ${n}, noticed a light eating day so far. Feeling okay? Let me know if you need meal ideas.`,
+      },
+    ];
+  }
+  return [
+    {
+      label: "Add protein anchor",
+      text: `${n}, try adding paneer, eggs, or a bowl of dal with curd to your next meal.`,
+    },
+    {
+      label: "Drink extra water",
+      text: `${n}, gentle reminder to have two extra glasses of water this evening!`,
+    },
+    {
+      label: "Keep the streak",
+      text: `You're doing wonderfully, ${n}. Keep the consistency rolling today!`,
+    },
+  ];
 }
 
 function PrismBreakdown({
@@ -164,6 +215,8 @@ function PrismBreakdown({
   );
 }
 
+const STATUS_RANK = { alert: 0, watch: 1, ok: 2 };
+
 export function OverseerView({
   circle,
   members,
@@ -177,6 +230,7 @@ export function OverseerView({
   const [brief, setBrief] = useState<string | null>(null);
   const [briefOpen, setBriefOpen] = useState(false);
   const [briefLoading, setBriefLoading] = useState(false);
+  const [filter, setFilter] = useState<StatusFilter>("all");
 
   const [openComposerId, setOpenComposerId] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
@@ -190,7 +244,21 @@ export function OverseerView({
     ? Math.round(members.reduce((s, m) => s + m.streak_days, 0) / members.length)
     : 0;
 
-  // Circle risk gauge driven by highest active Prism concern score
+  // Auto-sort Everyone by triage urgency: Needs you -> Keep an eye -> On track
+  const rankedMembers = members
+    .map((m) => ({ m, st: statusOf(m, alerts) }))
+    .sort((a, b) => STATUS_RANK[a.st.key] - STATUS_RANK[b.st.key]);
+
+  const counts = {
+    all: rankedMembers.length,
+    alert: rankedMembers.filter((x) => x.st.key === "alert").length,
+    watch: rankedMembers.filter((x) => x.st.key === "watch").length,
+    ok: rankedMembers.filter((x) => x.st.key === "ok").length,
+  };
+
+  const visibleMembers =
+    filter === "all" ? rankedMembers : rankedMembers.filter((x) => x.st.key === filter);
+
   const peakConcern = members.reduce(
     (max, m) => Math.max(max, m.last_prism?.immediate_concern || 0),
     0
@@ -223,7 +291,7 @@ export function OverseerView({
   const handleResolve = async (alertId: number) => {
     try {
       await api.setAlertStatus(alertId, "resolved");
-      toast.success("Marked done.");
+      toast.success("Check-in marked done.");
       await onRefresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update alert");
@@ -336,7 +404,6 @@ export function OverseerView({
           </CardContent>
         </Card>
 
-        {/* Datara-inspired Risk analysis gauge card */}
         <Card className="rounded-2xl border-white/[0.08] bg-[#121215] py-5">
           <CardContent className="flex h-full flex-col justify-between px-6">
             <div className="flex items-center justify-between">
@@ -390,7 +457,7 @@ export function OverseerView({
             )}
           </div>
           {alerts.length > 0 && (
-            <span className="text-xs text-muted-foreground">One nudge is usually enough</span>
+            <span className="text-xs text-muted-foreground">One quick voice note goes a long way</span>
           )}
         </div>
 
@@ -408,6 +475,7 @@ export function OverseerView({
               const member = members.find((m) => m.id === a.member_id);
               if (!member) return null;
               const exp = explainAlert(a, member);
+              const presets = getQuickPresets(a.risk_category, member.name);
               const langLbl = langLabel(member.lang_code);
               const isOpen = openComposerId === member.id;
               const sent = sentMap[member.id];
@@ -492,6 +560,26 @@ export function OverseerView({
 
                     {isOpen && (
                       <div className="space-y-3 border-t border-white/[0.07] pt-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="mr-1 text-[11px] font-medium text-muted-foreground">
+                            Quick fill:
+                          </span>
+                          {presets.map((p) => (
+                            <Button
+                              key={p.label}
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              className="rounded-full border-white/[0.1] bg-[#18181D] text-muted-foreground hover:border-white/[0.2] hover:text-white"
+                              onClick={() =>
+                                setDrafts((prev) => ({ ...prev, [member.id]: p.text }))
+                              }
+                            >
+                              {p.label}
+                            </Button>
+                          ))}
+                        </div>
+
                         <Textarea
                           rows={3}
                           value={drafts[member.id] ?? exp.message}
@@ -536,23 +624,34 @@ export function OverseerView({
                         </div>
 
                         {sent && (
-                          <div className="flex items-start gap-3 rounded-xl border border-[#22C57E]/25 bg-[#22C57E]/10 p-3">
-                            {sent.audio_b64 && (
-                              <Button
-                                size="icon-sm"
-                                className="shrink-0 rounded-full bg-white text-zinc-950 hover:bg-zinc-200"
-                                onClick={() => playBase64Wav(sent.audio_b64!)}
-                                aria-label="Play voice note"
-                              >
-                                <Play className="size-3.5 fill-current" />
-                              </Button>
-                            )}
-                            <div className="min-w-0 space-y-0.5 text-sm">
-                              <p className="text-xs font-medium text-[#22C57E]">
-                                Sent in {langLabel(sent.target_lang)}
-                              </p>
-                              <p className="text-[#E4E4EC]">{sent.translated_text}</p>
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#22C57E]/25 bg-[#22C57E]/10 p-3">
+                            <div className="flex min-w-0 flex-1 items-start gap-3">
+                              {sent.audio_b64 && (
+                                <Button
+                                  size="icon-sm"
+                                  className="shrink-0 rounded-full bg-white text-zinc-950 hover:bg-zinc-200"
+                                  onClick={() => playBase64Wav(sent.audio_b64!)}
+                                  aria-label="Play voice note"
+                                >
+                                  <Play className="size-3.5 fill-current" />
+                                </Button>
+                              )}
+                              <div className="min-w-0 space-y-0.5 text-sm">
+                                <p className="text-xs font-medium text-[#22C57E]">
+                                  Sent in {langLabel(sent.target_lang)}
+                                </p>
+                                <p className="text-[#E4E4EC]">{sent.translated_text}</p>
+                              </div>
                             </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleResolve(a.id)}
+                              className="shrink-0 rounded-full border-[#22C57E]/30 bg-transparent text-[#22C57E] hover:bg-[#22C57E]/15 hover:text-[#22C57E]"
+                            >
+                              <Check className="size-3.5" />
+                              Mark check-in done
+                            </Button>
                           </div>
                         )}
                       </div>
@@ -565,11 +664,40 @@ export function OverseerView({
         )}
       </section>
 
-      {/* Everyone table */}
+      {/* Everyone triage queue */}
       <section className="space-y-3 pt-2">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-medium text-white">Everyone</h2>
-          <span className="text-xs text-muted-foreground">Select a row to inspect</span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h2 className="text-sm font-medium text-white">Everyone</h2>
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "alert", label: "Needs you" },
+                  { id: "watch", label: "Keep an eye" },
+                  { id: "ok", label: "On track" },
+                ] as const
+              ).map((item) => {
+                const active = filter === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilter(item.id)}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-white/[0.2] bg-white/[0.1] text-white"
+                        : "border-transparent text-muted-foreground hover:text-white"
+                    }`}
+                  >
+                    {item.label}{" "}
+                    <span className="tabular-nums opacity-70">{counts[item.id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <span className="text-xs text-muted-foreground">Sorted by urgency</span>
         </div>
 
         <Card className="overflow-hidden rounded-2xl border-white/[0.08] bg-[#121215] py-0">
@@ -593,73 +721,80 @@ export function OverseerView({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {members.map((m) => {
-                const st = statusOf(m, alerts);
-                const sugarOver = m.today_totals.sugar_g > m.targets.sugar_g;
-                return (
-                  <TableRow
-                    key={m.id}
-                    className="group cursor-pointer border-white/[0.06] transition-colors hover:bg-white/[0.03]"
-                    onClick={() => onOpenMember(m.id)}
-                  >
-                    <TableCell className="py-3.5 pl-5">
-                      <div className="flex items-center gap-3">
-                        <Avatar className="size-9 border border-white/[0.08]">
-                          <AvatarFallback className="bg-[#1C1C22] text-white">
-                            {initials(m.name)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-white">{m.name}</div>
-                          <div className="truncate text-xs text-muted-foreground">
-                            {langLabel(m.lang_code)} · {m.last_meal_name || "No meals yet"}
+              {visibleMembers.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                    No one matches this filter right now.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                visibleMembers.map(({ m, st }) => {
+                  const sugarOver = m.today_totals.sugar_g > m.targets.sugar_g;
+                  return (
+                    <TableRow
+                      key={m.id}
+                      className="group cursor-pointer border-white/[0.06] transition-colors hover:bg-white/[0.03]"
+                      onClick={() => onOpenMember(m.id)}
+                    >
+                      <TableCell className="py-3.5 pl-5">
+                        <div className="flex items-center gap-3">
+                          <Avatar className="size-9 border border-white/[0.08]">
+                            <AvatarFallback className="bg-[#1C1C22] text-white">
+                              {initials(m.name)}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-white">{m.name}</div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {langLabel(m.lang_code)} · {m.last_meal_name || "No meals yet"}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <StatusDot status={st} />
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      <MacroCell
-                        value={m.today_totals.calories}
-                        target={m.targets.calories}
-                        indicatorClass="[&_[data-slot=progress-indicator]]:bg-[#F5B922]"
-                      />
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      <MacroCell
-                        value={m.today_totals.protein_g}
-                        target={m.targets.protein_g}
-                        unit="g"
-                        indicatorClass="[&_[data-slot=progress-indicator]]:bg-[#7C5CFF]"
-                      />
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">
-                      <MacroCell
-                        value={m.today_totals.sugar_g}
-                        target={m.targets.sugar_g}
-                        unit="g"
-                        over={sugarOver}
-                        indicatorClass={
-                          sugarOver
-                            ? "[&_[data-slot=progress-indicator]]:bg-[#F0442B]"
-                            : "[&_[data-slot=progress-indicator]]:bg-[#22C57E]"
-                        }
-                      />
-                    </TableCell>
-                    <TableCell className="pr-5 text-right">
-                      <div className="inline-flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-[#F5B922]">
-                          <Flame className="size-3.5" />
-                          {m.streak_days}d
-                        </span>
-                        <ArrowUpRight className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
+                      </TableCell>
+                      <TableCell>
+                        <StatusDot status={st} />
+                      </TableCell>
+                      <TableCell className="hidden lg:table-cell">
+                        <MacroCell
+                          value={m.today_totals.calories}
+                          target={m.targets.calories}
+                          indicatorClass="[&_[data-slot=progress-indicator]]:bg-[#F5B922]"
+                        />
+                      </TableCell>
+                      <TableCell className="hidden lg:table-cell">
+                        <MacroCell
+                          value={m.today_totals.protein_g}
+                          target={m.targets.protein_g}
+                          unit="g"
+                          indicatorClass="[&_[data-slot=progress-indicator]]:bg-[#7C5CFF]"
+                        />
+                      </TableCell>
+                      <TableCell className="hidden sm:table-cell">
+                        <MacroCell
+                          value={m.today_totals.sugar_g}
+                          target={m.targets.sugar_g}
+                          unit="g"
+                          over={sugarOver}
+                          indicatorClass={
+                            sugarOver
+                              ? "[&_[data-slot=progress-indicator]]:bg-[#F0442B]"
+                              : "[&_[data-slot=progress-indicator]]:bg-[#22C57E]"
+                          }
+                        />
+                      </TableCell>
+                      <TableCell className="pr-5 text-right">
+                        <div className="inline-flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-[#F5B922]">
+                            <Flame className="size-3.5" />
+                            {m.streak_days}d
+                          </span>
+                          <ArrowUpRight className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
             </TableBody>
           </Table>
         </Card>

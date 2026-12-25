@@ -48,6 +48,10 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     }),
+  discardDraft: (memberId: number) =>
+    req<{ status: string; member_id: number }>(`/api/members/${memberId}/draft`, {
+      method: "DELETE",
+    }),
   cheerMeal: (memberId: number, mealId: number, emoji: string, by: string) =>
     req(`/api/members/${memberId}/meals/${mealId}/cheer`, {
       method: "POST",

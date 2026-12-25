@@ -832,14 +832,15 @@ async def process_agent_message(
         '  "draft_meal": {\n'
         '    "meal_name": "Short meal title",\n'
         '    "meal_type": "breakfast|lunch|dinner|snack",\n'
-        '    "items": [{"name": "...", "quantity": "...", "calories": 0, "protein_g": 0, "carbs_g": 0, "fat_g": 0, "fiber_g": 0, "sugar_g": 0}],\n'
-        '    "totals": {"calories": 0, "protein_g": 0, "carbs_g": 0, "fat_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 0},\n'
+        '    "items": [{"name": "Paneer Paratha", "quantity": "1 piece", "calories": 280, "protein_g": 11, "carbs_g": 32, "fat_g": 12, "fiber_g": 4, "sugar_g": 2}],\n'
+        '    "totals": {"calories": 280, "protein_g": 11, "carbs_g": 32, "fat_g": 12, "fiber_g": 4, "sugar_g": 2, "sodium_mg": 420},\n'
         '    "precision_mode": "ballpark|exact",\n'
         '    "confidence_pct": 75,\n'
         '    "follow_up_question": "1 short optional question to make exact, or null if already exact"\n'
         "  }\n"
         "}\n"
         "Rules:\n"
+        "- NEVER output 0 calories for real food; estimate realistic Indian home-cooked macros.\n"
         "- If intent is nutrition_question or general_chat, set draft_meal to null and ready_to_log to false.\n"
         "- If the user provides gram weights / exact oil/ghee/sugar details OR replies refining a pending draft with specifics, set precision_mode='exact', confidence_pct=91-95, ready_to_log=true, follow_up_question=null.\n"
         "- If the user mentions food casually without exact ingredients (e.g. '2 paneer paratha and chai'), set precision_mode='ballpark', confidence_pct=72-79, ready_to_log=false, and include 1 friendly optional follow_up_question.\n"

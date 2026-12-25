@@ -8,19 +8,24 @@ interface TopBarProps {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
   onAddPerson: () => void;
+  onShowWelcome?: () => void;
 }
 
-export function TopBar({ mode, onModeChange, onAddPerson }: TopBarProps) {
+export function TopBar({ mode, onModeChange, onAddPerson, onShowWelcome }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 h-16 border-b border-white/[0.07] bg-[#0A0A0C]/90 backdrop-blur supports-[backdrop-filter]:bg-[#0A0A0C]/80">
       <div className="mx-auto flex h-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-        <div className="flex items-center gap-2 whitespace-nowrap">
+        <button
+          onClick={onShowWelcome}
+          className="flex items-center gap-2 whitespace-nowrap text-left transition-opacity hover:opacity-80"
+          title="Back to role chooser"
+        >
           <span className="size-2 rounded-full bg-[#F0442B]" aria-hidden="true" />
           <span className="text-[15px] font-semibold tracking-tight text-foreground">
             AaharSaathi
           </span>
           <span className="hidden text-xs text-muted-foreground sm:inline">आहार साथी</span>
-        </div>
+        </button>
 
         <Tabs value={mode} onValueChange={(v) => onModeChange(v as AppMode)}>
           <TabsList className="h-10 rounded-full border border-white/[0.07] bg-[#16161A] p-1">

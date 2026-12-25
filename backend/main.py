@@ -216,6 +216,17 @@ async def agent_photo(
         raise HTTPException(status_code=502, detail=f"Vision analysis failed: {exc}")
 
 
+@app.delete("/api/members/{member_id}/draft")
+async def discard_draft(member_id: int):
+    conn = get_conn()
+    cur = conn.execute("UPDATE members SET pending_draft_json = NULL WHERE id = ?", (member_id,))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Member not found.")
+    return {"status": "cleared", "member_id": member_id}
+
+
 @app.post("/api/members/{member_id}/meals/confirm")
 async def confirm_meal(member_id: int, payload: ConfirmMealPayload):
     conn = get_conn()
