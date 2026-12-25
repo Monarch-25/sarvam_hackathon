@@ -68,8 +68,9 @@ cp config.example.md config.md
 ```
 *(Or export `SARVAM_API_KEY=sk_...` in your environment. `config.md` and `*.db` are gitignored so keys are never leaked.)*
 
-### 3. Run the App
+### 3. Build Frontend (React + Vite + Tailwind v4 + shadcn/ui) & Run
 ```bash
+cd frontend && npm install && npm run build && cd ..
 python3 run.py
 ```
 Open **`http://127.0.0.1:8000`** in your browser.

@@ -17,10 +17,13 @@ from backend.database import get_conn, init_db, now_iso, today_str
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
+DIST_DIR = BASE_DIR / "frontend" / "dist"
 
 init_db()
 
 app = FastAPI(title="AaharSaathi — Sarvam Year-End Hackathon", version="1.0.0")
+if (DIST_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -97,6 +100,9 @@ class ChallengePayload(BaseModel):
 
 @app.get("/")
 async def index():
+    dist_index = DIST_DIR / "index.html"
+    if dist_index.exists():
+        return FileResponse(str(dist_index))
     return FileResponse(str(STATIC_DIR / "index.html"))
 
 
