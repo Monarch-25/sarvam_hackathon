@@ -126,7 +126,7 @@ export default function App() {
             onClick={() => setTelOpen(true)}
             className="inline-flex items-center gap-2 font-medium text-foreground/80 transition-colors hover:text-foreground"
           >
-            <span className="size-1.5 rounded-full bg-emerald-500" />
+            <span className="size-1.5 rounded-full bg-[#22C57E]" />
             Powered by Sarvam AI · 6 models
             {bootstrap.telemetry_summary.total_calls > 0
               ? ` · ${bootstrap.telemetry_summary.total_calls} live calls`

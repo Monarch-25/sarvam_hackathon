@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ArrowUpRight,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -22,6 +23,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
+import { RiskGauge } from "@/components/RiskGauge";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -61,16 +63,16 @@ interface OverseerViewProps {
 function StatusDot({ status }: { status: { key: "ok" | "watch" | "alert"; label: string } }) {
   const dotColor =
     status.key === "alert"
-      ? "bg-red-500"
+      ? "bg-[#F0442B]"
       : status.key === "watch"
-        ? "bg-amber-500"
-        : "bg-emerald-500";
+        ? "bg-[#F5B922]"
+        : "bg-[#22C57E]";
   const textColor =
     status.key === "alert"
-      ? "text-red-600"
+      ? "text-[#F0442B]"
       : status.key === "watch"
-        ? "text-amber-700"
-        : "text-emerald-700";
+        ? "text-[#F5B922]"
+        : "text-[#22C57E]";
 
   return (
     <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${textColor}`}>
@@ -84,21 +86,22 @@ function MacroCell({
   value,
   target,
   unit = "",
-  alertWhenOver = false,
+  indicatorClass,
+  over = false,
 }: {
   value: number;
   target: number;
   unit?: string;
-  alertWhenOver?: boolean;
+  indicatorClass: string;
+  over?: boolean;
 }) {
   const safeTarget = Math.max(target || 1, 1);
   const pct = Math.min(100, (value / safeTarget) * 100);
-  const over = alertWhenOver && value > safeTarget;
 
   return (
     <div className="w-24 space-y-1.5">
       <div className="text-xs tabular-nums text-muted-foreground">
-        <span className={`font-medium ${over ? "text-red-600" : "text-foreground"}`}>
+        <span className={`font-medium ${over ? "text-[#F0442B]" : "text-foreground"}`}>
           {fmt(value)}
         </span>
         {" / "}
@@ -107,7 +110,7 @@ function MacroCell({
       </div>
       <Progress
         value={pct}
-        className={over ? "[&_[data-slot=progress-indicator]]:bg-red-500" : ""}
+        className={`h-1.5 bg-white/[0.07] ${indicatorClass}`}
       />
     </div>
   );
@@ -125,27 +128,34 @@ function PrismBreakdown({
   probabilities: Record<string, number>;
 }) {
   const rows = Object.entries(probabilities || {}).sort((a, b) => b[1] - a[1]);
+  const palette = ["#F0442B", "#F5B922", "#7C5CFF", "#38BDF8", "#8B8B96", "#8B8B96"];
+
   return (
-    <div className="mt-3 space-y-2.5 rounded-lg border bg-muted/40 p-3.5 text-xs">
+    <div className="mt-3 space-y-2.5 rounded-xl border border-white/[0.07] bg-[#18181D] p-3.5 text-xs">
       <p className="text-muted-foreground">
         Assessed by <span className="font-medium text-foreground">Sarvam Prism</span> —{" "}
-        {r0(concern * 100)}% likelihood of needing attention today (urgency{" "}
-        {urgency.toFixed(1)}/4).
+        <span className="font-medium text-[#F5F5F7]">{r0(concern * 100)}%</span> likelihood of
+        needing attention today (urgency {urgency.toFixed(1)}/4).
       </p>
       <div className="space-y-1.5">
-        {rows.map(([key, val]) => {
+        {rows.map(([key, val], idx) => {
           const pct = r0(val * 100);
-          const colorClass =
+          const color =
             key === "balanced"
-              ? "[&_[data-slot=progress-indicator]]:bg-emerald-600"
+              ? "#22C57E"
               : key === riskCategory
-                ? "[&_[data-slot=progress-indicator]]:bg-red-500"
-                : "[&_[data-slot=progress-indicator]]:bg-muted-foreground/40";
+                ? "#F0442B"
+                : palette[idx] || "#8B8B96";
           return (
             <div key={key} className="grid grid-cols-[140px_1fr_36px] items-center gap-2.5">
               <span className="text-muted-foreground">{RISK_LABELS[key] || key}</span>
-              <Progress value={Math.max(2, pct)} className={colorClass} />
-              <span className="text-right font-medium tabular-nums">{pct}%</span>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{ width: `${Math.max(2, pct)}%`, backgroundColor: color }}
+                />
+              </div>
+              <span className="text-right font-medium tabular-nums text-foreground">{pct}%</span>
             </div>
           );
         })}
@@ -176,6 +186,22 @@ export function OverseerView({
 
   const needsNames = alerts.map((a) => firstName(a.member_name));
   const okNames = members.filter((m) => !alertMemberIds.has(m.id)).map((m) => firstName(m.name));
+  const avgStreak = members.length
+    ? Math.round(members.reduce((s, m) => s + m.streak_days, 0) / members.length)
+    : 0;
+
+  // Circle risk gauge driven by highest active Prism concern score
+  const peakConcern = members.reduce(
+    (max, m) => Math.max(max, m.last_prism?.immediate_concern || 0),
+    0
+  );
+  const riskOwner = members.reduce<MemberSummary | null>(
+    (best, m) =>
+      (m.last_prism?.immediate_concern || 0) > (best?.last_prism?.immediate_concern || -1)
+        ? m
+        : best,
+    null
+  );
 
   const handleToggleBrief = async () => {
     if (brief) {
@@ -230,64 +256,135 @@ export function OverseerView({
   };
 
   return (
-    <main className="mx-auto max-w-5xl space-y-10 px-4 py-10 pb-16 sm:px-6">
-      {/* Header / One-sentence answer */}
-      <section className="space-y-3">
-        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-          {circle.name}
-        </p>
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-          {timeGreeting()}, {greetingName(circle.overseer_name)}.
-        </h1>
-        <p className="max-w-2xl text-base text-muted-foreground sm:text-lg">
-          {needsNames.length > 0 && okNames.length > 0 ? (
-            <>
-              <span className="font-medium text-foreground">{listNames(needsNames)}</span>{" "}
-              <span className="text-red-600">
-                need{needsNames.length === 1 ? "s" : ""} a check-in
-              </span>
-              . {listNames(okNames)} {okNames.length === 1 ? "is" : "are"} on track.
-            </>
-          ) : needsNames.length > 0 ? (
-            <>
-              <span className="font-medium text-foreground">{listNames(needsNames)}</span>{" "}
-              <span className="text-red-600">
-                need{needsNames.length === 1 ? "s" : ""} a check-in
-              </span>{" "}
-              today.
-            </>
-          ) : (
-            "Everyone is on track today."
-          )}
-        </p>
+    <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 pb-16 sm:px-6">
+      {/* Bento Hero Row */}
+      <section className="grid gap-4 lg:grid-cols-[1.65fr_1fr]">
+        <Card className="datara-hero-glow rounded-2xl border-white/[0.08] bg-[#121215] py-6">
+          <CardContent className="flex h-full flex-col justify-between gap-6 px-6">
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
+                {circle.name}
+              </p>
+              <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+                {timeGreeting()}, {greetingName(circle.overseer_name)}.
+              </h1>
+              <p className="max-w-lg text-sm leading-relaxed text-muted-foreground sm:text-base">
+                {needsNames.length > 0 && okNames.length > 0 ? (
+                  <>
+                    <span className="font-medium text-white">{listNames(needsNames)}</span>{" "}
+                    <span className="font-medium text-[#F0442B]">
+                      need{needsNames.length === 1 ? "s" : ""} a check-in
+                    </span>
+                    . {listNames(okNames)} {okNames.length === 1 ? "is" : "are"} on track.
+                  </>
+                ) : needsNames.length > 0 ? (
+                  <>
+                    <span className="font-medium text-white">{listNames(needsNames)}</span>{" "}
+                    <span className="font-medium text-[#F0442B]">
+                      need{needsNames.length === 1 ? "s" : ""} a check-in
+                    </span>{" "}
+                    today.
+                  </>
+                ) : (
+                  "Everyone is on track today."
+                )}
+              </p>
+            </div>
 
-        <div className="pt-1">
-          <Button variant="outline" size="sm" onClick={handleToggleBrief} disabled={briefLoading}>
-            {briefLoading ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="size-3.5" />
-            )}
-            {briefOpen && brief ? "Hide summary" : "Read today's summary"}
-          </Button>
-        </div>
+            <div className="flex flex-wrap items-end justify-between gap-4 border-t border-white/[0.06] pt-4">
+              <div className="flex gap-7">
+                <div>
+                  <div className="text-xs text-muted-foreground">On track</div>
+                  <div className="text-2xl font-semibold tabular-nums text-white">
+                    {okNames.length}
+                    <span className="text-base font-normal text-muted-foreground">
+                      /{members.length}
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Avg streak</div>
+                  <div className="text-2xl font-semibold tabular-nums text-[#F5B922]">
+                    {avgStreak}d
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Alerts</div>
+                  <div
+                    className={`text-2xl font-semibold tabular-nums ${alerts.length ? "text-[#F0442B]" : "text-[#22C57E]"}`}
+                  >
+                    {alerts.length}
+                  </div>
+                </div>
+              </div>
 
-        {briefOpen && brief && (
-          <Card className="max-w-2xl border-l-2 border-l-foreground">
-            <CardContent className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
-              {brief}
-            </CardContent>
-          </Card>
-        )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleToggleBrief}
+                disabled={briefLoading}
+                className="rounded-full border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08]"
+              >
+                {briefLoading ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5 text-[#7C5CFF]" />
+                )}
+                {briefOpen && brief ? "Hide summary" : "Read summary"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Datara-inspired Risk analysis gauge card */}
+        <Card className="rounded-2xl border-white/[0.08] bg-[#121215] py-5">
+          <CardContent className="flex h-full flex-col justify-between px-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-medium text-white">Risk analysis</h2>
+                <p className="text-xs text-muted-foreground">Peak circle signal · Sarvam Prism</p>
+              </div>
+              {riskOwner && (
+                <button
+                  onClick={() => onOpenMember(riskOwner.id)}
+                  aria-label={`Inspect ${riskOwner.name}`}
+                  className="grid size-8 place-items-center rounded-full border border-white/[0.09] bg-white/[0.04] text-muted-foreground transition-colors hover:bg-white/[0.09] hover:text-white"
+                >
+                  <ArrowUpRight className="size-4" />
+                </button>
+              )}
+            </div>
+            <div className="pt-2">
+              <RiskGauge
+                score={peakConcern}
+                sublabel={
+                  riskOwner
+                    ? peakConcern >= 0.35
+                      ? `Highest: ${firstName(riskOwner.name)}`
+                      : "All members steady"
+                    : undefined
+                }
+              />
+            </div>
+          </CardContent>
+        </Card>
       </section>
 
+      {briefOpen && brief && (
+        <Card className="rounded-2xl border-white/[0.08] border-l-2 border-l-[#7C5CFF] bg-[#121215]">
+          <CardContent className="whitespace-pre-line px-6 text-sm leading-relaxed text-[#D4D4DC]">
+            {brief}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Needs you */}
-      <section className="space-y-3">
+      <section className="space-y-3 pt-2">
         <div className="flex items-baseline justify-between">
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold tracking-tight">Needs you</h2>
+            <h2 className="text-sm font-medium text-white">Needs you</h2>
             {alerts.length > 0 && (
-              <Badge variant="destructive" className="tabular-nums">
+              <Badge className="rounded-full bg-[#F0442B]/15 text-[#F0442B] tabular-nums hover:bg-[#F0442B]/20">
                 {alerts.length}
               </Badge>
             )}
@@ -298,10 +395,10 @@ export function OverseerView({
         </div>
 
         {alerts.length === 0 ? (
-          <Alert>
-            <CheckCircle2 className="size-4 text-emerald-600" />
-            <AlertTitle>All clear today</AlertTitle>
-            <AlertDescription>
+          <Alert className="rounded-2xl border-[#22C57E]/25 bg-[#22C57E]/10 text-[#22C57E]">
+            <CheckCircle2 className="size-4 text-[#22C57E]" />
+            <AlertTitle className="text-white">All clear today</AlertTitle>
+            <AlertDescription className="text-[#8CE0B9]">
               No one in {circle.name} needs urgent attention right now.
             </AlertDescription>
           </Alert>
@@ -317,26 +414,36 @@ export function OverseerView({
               const voiceOn = withVoice[member.id] ?? true;
 
               return (
-                <Card key={a.id} className="border-l-2 border-l-red-500">
-                  <CardContent className="space-y-4">
+                <Card
+                  key={a.id}
+                  className="rounded-2xl border-white/[0.08] border-l-2 border-l-[#F0442B] bg-[#121215]"
+                >
+                  <CardContent className="space-y-4 px-5 sm:px-6">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                       <div className="flex min-w-0 items-start gap-3.5">
-                        <Avatar className="size-10 shrink-0">
-                          <AvatarFallback>{initials(member.name)}</AvatarFallback>
+                        <Avatar className="size-10 shrink-0 border border-white/[0.08]">
+                          <AvatarFallback className="bg-[#1E1E25] text-white">
+                            {initials(member.name)}
+                          </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium">{member.name}</span>
-                            <Badge variant="secondary">{langLbl}</Badge>
+                            <span className="text-sm font-medium text-white">{member.name}</span>
+                            <Badge
+                              variant="secondary"
+                              className="bg-white/[0.06] text-[#C8C8D2] hover:bg-white/[0.1]"
+                            >
+                              {langLbl}
+                            </Badge>
                             <StatusDot status={{ key: "alert", label: "Needs you" }} />
                           </div>
-                          <p className="text-base font-medium leading-snug tracking-tight sm:text-lg">
+                          <p className="text-base font-medium leading-snug tracking-tight text-white sm:text-lg">
                             {exp.head}
                           </p>
                           <p className="text-sm text-muted-foreground">{exp.analogy}</p>
 
                           <Collapsible className="pt-1">
-                            <CollapsibleTrigger className="group inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                            <CollapsibleTrigger className="group inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-white">
                               <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
                               Why was this flagged?
                             </CollapsibleTrigger>
@@ -356,15 +463,26 @@ export function OverseerView({
                         <Button
                           size="sm"
                           onClick={() => setOpenComposerId(isOpen ? null : member.id)}
+                          className="rounded-full bg-[#F0442B] text-white hover:bg-[#DC3A22]"
                         >
                           <Mic className="size-3.5" />
                           Send voice note in {langLbl}
                         </Button>
                         <div className="flex items-center justify-between gap-1">
-                          <Button variant="ghost" size="sm" onClick={() => onOpenMember(member.id)}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-muted-foreground hover:bg-white/[0.06] hover:text-white"
+                            onClick={() => onOpenMember(member.id)}
+                          >
                             Details
                           </Button>
-                          <Button variant="ghost" size="sm" onClick={() => handleResolve(a.id)}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-muted-foreground hover:bg-white/[0.06] hover:text-white"
+                            onClick={() => handleResolve(a.id)}
+                          >
                             <Check className="size-3.5" />
                             Done
                           </Button>
@@ -373,7 +491,7 @@ export function OverseerView({
                     </div>
 
                     {isOpen && (
-                      <div className="space-y-3 border-t pt-4">
+                      <div className="space-y-3 border-t border-white/[0.07] pt-4">
                         <Textarea
                           rows={3}
                           value={drafts[member.id] ?? exp.message}
@@ -381,6 +499,7 @@ export function OverseerView({
                             setDrafts((prev) => ({ ...prev, [member.id]: e.target.value }))
                           }
                           placeholder={`Write in English — translated to ${langLbl}.`}
+                          className="border-white/[0.1] bg-[#18181D] text-white"
                         />
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
@@ -404,6 +523,7 @@ export function OverseerView({
                               size="sm"
                               disabled={sendingId === member.id}
                               onClick={() => handleSendInline(member, exp.message)}
+                              className="rounded-full bg-[#F0442B] text-white hover:bg-[#DC3A22]"
                             >
                               {sendingId === member.id ? (
                                 <Loader2 className="size-3.5 animate-spin" />
@@ -416,12 +536,11 @@ export function OverseerView({
                         </div>
 
                         {sent && (
-                          <div className="flex items-start gap-3 rounded-lg border bg-emerald-50/60 p-3">
+                          <div className="flex items-start gap-3 rounded-xl border border-[#22C57E]/25 bg-[#22C57E]/10 p-3">
                             {sent.audio_b64 && (
                               <Button
-                                variant="outline"
                                 size="icon-sm"
-                                className="shrink-0 rounded-full"
+                                className="shrink-0 rounded-full bg-white text-zinc-950 hover:bg-zinc-200"
                                 onClick={() => playBase64Wav(sent.audio_b64!)}
                                 aria-label="Play voice note"
                               >
@@ -429,10 +548,10 @@ export function OverseerView({
                               </Button>
                             )}
                             <div className="min-w-0 space-y-0.5 text-sm">
-                              <p className="text-xs font-medium text-emerald-700">
+                              <p className="text-xs font-medium text-[#22C57E]">
                                 Sent in {langLabel(sent.target_lang)}
                               </p>
-                              <p>{sent.translated_text}</p>
+                              <p className="text-[#E4E4EC]">{sent.translated_text}</p>
                             </div>
                           </div>
                         )}
@@ -447,40 +566,51 @@ export function OverseerView({
       </section>
 
       {/* Everyone table */}
-      <section className="space-y-3">
+      <section className="space-y-3 pt-2">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-base font-semibold tracking-tight">Everyone</h2>
+          <h2 className="text-sm font-medium text-white">Everyone</h2>
           <span className="text-xs text-muted-foreground">Select a row to inspect</span>
         </div>
 
-        <Card className="overflow-hidden py-0">
+        <Card className="overflow-hidden rounded-2xl border-white/[0.08] bg-[#121215] py-0">
           <Table>
             <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4">Person</TableHead>
-                <TableHead>Today</TableHead>
-                <TableHead className="hidden lg:table-cell">Calories</TableHead>
-                <TableHead className="hidden lg:table-cell">Protein</TableHead>
-                <TableHead className="hidden sm:table-cell">Sugar</TableHead>
-                <TableHead className="pr-4 text-right">Streak</TableHead>
+              <TableRow className="border-white/[0.07] hover:bg-transparent">
+                <TableHead className="pl-5 text-xs text-muted-foreground">Person</TableHead>
+                <TableHead className="text-xs text-muted-foreground">Today</TableHead>
+                <TableHead className="hidden text-xs text-muted-foreground lg:table-cell">
+                  Calories
+                </TableHead>
+                <TableHead className="hidden text-xs text-muted-foreground lg:table-cell">
+                  Protein
+                </TableHead>
+                <TableHead className="hidden text-xs text-muted-foreground sm:table-cell">
+                  Sugar
+                </TableHead>
+                <TableHead className="pr-5 text-right text-xs text-muted-foreground">
+                  Streak
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {members.map((m) => {
                 const st = statusOf(m, alerts);
+                const sugarOver = m.today_totals.sugar_g > m.targets.sugar_g;
                 return (
                   <TableRow
                     key={m.id}
-                    className="cursor-pointer"
+                    className="group cursor-pointer border-white/[0.06] transition-colors hover:bg-white/[0.03]"
                     onClick={() => onOpenMember(m.id)}
                   >
-                    <TableCell className="py-3.5 pl-4">
+                    <TableCell className="py-3.5 pl-5">
                       <div className="flex items-center gap-3">
-                        <Avatar className="size-9">
-                          <AvatarFallback>{initials(m.name)}</AvatarFallback>
+                        <Avatar className="size-9 border border-white/[0.08]">
+                          <AvatarFallback className="bg-[#1C1C22] text-white">
+                            {initials(m.name)}
+                          </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
-                          <div className="truncate font-medium">{m.name}</div>
+                          <div className="truncate font-medium text-white">{m.name}</div>
                           <div className="truncate text-xs text-muted-foreground">
                             {langLabel(m.lang_code)} · {m.last_meal_name || "No meals yet"}
                           </div>
@@ -491,13 +621,18 @@ export function OverseerView({
                       <StatusDot status={st} />
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">
-                      <MacroCell value={m.today_totals.calories} target={m.targets.calories} />
+                      <MacroCell
+                        value={m.today_totals.calories}
+                        target={m.targets.calories}
+                        indicatorClass="[&_[data-slot=progress-indicator]]:bg-[#F5B922]"
+                      />
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">
                       <MacroCell
                         value={m.today_totals.protein_g}
                         target={m.targets.protein_g}
                         unit="g"
+                        indicatorClass="[&_[data-slot=progress-indicator]]:bg-[#7C5CFF]"
                       />
                     </TableCell>
                     <TableCell className="hidden sm:table-cell">
@@ -505,14 +640,22 @@ export function OverseerView({
                         value={m.today_totals.sugar_g}
                         target={m.targets.sugar_g}
                         unit="g"
-                        alertWhenOver
+                        over={sugarOver}
+                        indicatorClass={
+                          sugarOver
+                            ? "[&_[data-slot=progress-indicator]]:bg-[#F0442B]"
+                            : "[&_[data-slot=progress-indicator]]:bg-[#22C57E]"
+                        }
                       />
                     </TableCell>
-                    <TableCell className="pr-4 text-right">
-                      <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-muted-foreground">
-                        <Flame className="size-3.5 text-amber-500" />
-                        {m.streak_days}d
-                      </span>
+                    <TableCell className="pr-5 text-right">
+                      <div className="inline-flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-[#F5B922]">
+                          <Flame className="size-3.5" />
+                          {m.streak_days}d
+                        </span>
+                        <ArrowUpRight className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -524,12 +667,12 @@ export function OverseerView({
 
       {/* Weekly standing — Coach mode ONLY */}
       {circle.persona_type === "trainer" && (
-        <section className="space-y-3">
+        <section className="space-y-3 pt-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold tracking-tight">Weekly standing</h2>
+            <h2 className="text-sm font-medium text-white">Weekly standing</h2>
             <span className="text-xs text-muted-foreground">Consistency & logged meals</span>
           </div>
-          <Card className="overflow-hidden py-0">
+          <Card className="overflow-hidden rounded-2xl border-white/[0.08] bg-[#121215] py-0">
             <Table>
               <TableBody>
                 {[...members]
@@ -537,30 +680,32 @@ export function OverseerView({
                   .map((m, idx) => (
                     <TableRow
                       key={m.id}
-                      className="cursor-pointer"
+                      className="cursor-pointer border-white/[0.06] hover:bg-white/[0.03]"
                       onClick={() => onOpenMember(m.id)}
                     >
-                      <TableCell className="w-10 pl-4 font-medium tabular-nums text-muted-foreground">
+                      <TableCell className="w-10 pl-5 font-medium tabular-nums text-muted-foreground">
                         {idx + 1}
                       </TableCell>
                       <TableCell className="py-3">
                         <div className="flex items-center gap-2.5">
-                          <Avatar className="size-8">
-                            <AvatarFallback>{initials(m.name)}</AvatarFallback>
+                          <Avatar className="size-8 border border-white/[0.08]">
+                            <AvatarFallback className="bg-[#1C1C22] text-white">
+                              {initials(m.name)}
+                            </AvatarFallback>
                           </Avatar>
                           <div>
-                            <div className="text-sm font-medium">{m.name}</div>
+                            <div className="text-sm font-medium text-white">{m.name}</div>
                             <div className="text-xs text-muted-foreground">{m.role_label}</div>
                           </div>
                         </div>
                       </TableCell>
                       <TableCell className="text-right">
-                        <span className="inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
-                          <Flame className="size-3.5 text-amber-500" />
+                        <span className="inline-flex items-center gap-1 text-xs tabular-nums text-[#F5B922]">
+                          <Flame className="size-3.5" />
                           {m.streak_days}d
                         </span>
                       </TableCell>
-                      <TableCell className="w-24 pr-4 text-right text-xs font-medium tabular-nums text-muted-foreground">
+                      <TableCell className="w-24 pr-5 text-right text-xs font-medium tabular-nums text-white">
                         {fmt(m.xp)} pts
                       </TableCell>
                     </TableRow>

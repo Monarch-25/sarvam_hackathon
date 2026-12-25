@@ -215,10 +215,10 @@ export function MemberAppView({
                 await onSelectMember(Number(v));
               }}
             >
-              <SelectTrigger className="h-8 w-auto min-w-[160px] text-xs font-medium">
+              <SelectTrigger className="h-8 w-auto min-w-[165px] rounded-full border-white/[0.1] bg-[#16161B] text-xs font-medium text-white">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="border-white/[0.1] bg-[#16161B]">
                 {members.map((m) => (
                   <SelectItem key={m.id} value={String(m.id)}>
                     {m.name} ({langLabel(m.lang_code)})
@@ -230,6 +230,7 @@ export function MemberAppView({
           <Button
             variant="outline"
             size="sm"
+            className="rounded-full border-white/[0.1] bg-[#16161B] text-[#38BDF8] hover:bg-white/[0.08] hover:text-[#38BDF8]"
             onClick={async () => {
               await api.addWater(detail.id, 250);
               toast.success("Added 250 ml water.");
@@ -245,7 +246,7 @@ export function MemberAppView({
 
         {/* Native greeting */}
         <div className="space-y-1">
-          <h1 className="text-3xl font-semibold tracking-tight">
+          <h1 className="text-3xl font-semibold tracking-tight text-white">
             {helloWord(detail.lang_code)}, {fn}.
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -253,61 +254,73 @@ export function MemberAppView({
           </p>
         </div>
 
-        {/* 3 minimal metric cards */}
+        {/* 3 Datara spectrum metric cards */}
         <div className="grid grid-cols-3 gap-2.5">
-          <Card className="py-3.5">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#121215] py-3.5">
             <CardContent className="space-y-2 px-3.5">
               <div className="text-xs text-muted-foreground">Calories</div>
-              <div className="text-lg font-semibold tabular-nums leading-none">
+              <div className="text-lg font-semibold tabular-nums leading-none text-white">
                 {fmt(cal)}
                 <span className="text-xs font-normal text-muted-foreground"> / {fmt(calT)}</span>
               </div>
-              <Progress value={Math.min(100, (cal / calT) * 100)} />
+              <Progress
+                value={Math.min(100, (cal / calT) * 100)}
+                className="h-1.5 bg-white/[0.07] [&_[data-slot=progress-indicator]]:bg-[#F5B922]"
+              />
               <div className="text-[11px] text-muted-foreground">
                 {cal <= calT ? `${fmt(calT - cal)} left` : `${fmt(cal - calT)} over`}
               </div>
             </CardContent>
           </Card>
 
-          <Card className="py-3.5">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#121215] py-3.5">
             <CardContent className="space-y-2 px-3.5">
               <div className="text-xs text-muted-foreground">Protein</div>
-              <div className="text-lg font-semibold tabular-nums leading-none">
+              <div className="text-lg font-semibold tabular-nums leading-none text-white">
                 {p}g
                 <span className="text-xs font-normal text-muted-foreground"> / {pT}g</span>
               </div>
-              <Progress value={Math.min(100, (p / pT) * 100)} />
+              <Progress
+                value={Math.min(100, (p / pT) * 100)}
+                className="h-1.5 bg-white/[0.07] [&_[data-slot=progress-indicator]]:bg-[#7C5CFF]"
+              />
               <div className="text-[11px] text-muted-foreground">
                 {pGap > 0 ? `≈ ${Math.ceil(pGap / 6)} eggs left` : "Goal met"}
               </div>
             </CardContent>
           </Card>
 
-          <Card className="py-3.5">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#121215] py-3.5">
             <CardContent className="space-y-2 px-3.5">
               <div className="text-xs text-muted-foreground">Sugar</div>
-              <div className="text-lg font-semibold tabular-nums leading-none">
+              <div className="text-lg font-semibold tabular-nums leading-none text-white">
                 {s}g
                 <span className="text-xs font-normal text-muted-foreground"> / {sT}g</span>
               </div>
               <Progress
                 value={Math.min(100, (s / sT) * 100)}
-                className={sOver ? "[&_[data-slot=progress-indicator]]:bg-red-500" : ""}
+                className={`h-1.5 bg-white/[0.07] ${
+                  sOver
+                    ? "[&_[data-slot=progress-indicator]]:bg-[#F0442B]"
+                    : "[&_[data-slot=progress-indicator]]:bg-[#22C57E]"
+                }`}
               />
-              <div className={`text-[11px] ${sOver ? "font-medium text-red-600" : "text-muted-foreground"}`}>
+              <div
+                className={`text-[11px] ${sOver ? "font-medium text-[#F0442B]" : "text-muted-foreground"}`}
+              >
                 {r0(s / 4)} sugar cubes
               </div>
             </CardContent>
           </Card>
         </div>
 
-        {/* Latest voice note from Guardian / Coach */}
+        {/* Latest voice note */}
         {latestNudge && (
-          <Card className="bg-zinc-950 text-zinc-50 border-zinc-950 py-4">
+          <Card className="datara-hero-glow rounded-2xl border-[#F5B922]/25 bg-[#16161B] py-4">
             <CardContent className="flex items-center gap-3.5 px-4">
               <Button
                 size="icon"
-                className="size-10 shrink-0 rounded-full bg-zinc-50 text-zinc-950 hover:bg-zinc-200"
+                className="size-10 shrink-0 rounded-full bg-white text-zinc-950 hover:bg-zinc-200"
                 aria-label="Play voice note"
                 onClick={() =>
                   speak(
@@ -320,38 +333,38 @@ export function MemberAppView({
                 <Play className="size-4 fill-current" />
               </Button>
               <div className="min-w-0 space-y-0.5">
-                <p className="text-[11px] font-medium text-zinc-400">
+                <p className="text-[11px] font-medium text-[#F5B922]">
                   From {firstName(latestNudge.sender_name)}
                 </p>
-                <p className="text-sm leading-snug">{latestNudge.translated_text}</p>
+                <p className="text-sm leading-snug text-white">{latestNudge.translated_text}</p>
               </div>
             </CardContent>
           </Card>
         )}
 
-        {/* Flowing thread — no nested scrollbar */}
+        {/* Flowing thread — zero nested scrollbar */}
         <div className="flex flex-col gap-3">
           {detail.chat_messages.map((c, idx) => (
             <div
               key={c.id ?? idx}
               className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                 c.role === "user"
-                  ? "self-end rounded-br-sm bg-primary text-primary-foreground"
-                  : "self-start rounded-bl-sm border bg-card"
+                  ? "self-end rounded-br-sm bg-[#F0442B] text-white"
+                  : "self-start rounded-bl-sm border border-white/[0.08] bg-[#151519] text-[#E8E8EE]"
               }`}
             >
               {c.meta?.photo_thumb_b64 && (
                 <img
                   src={`data:image/jpeg;base64,${c.meta.photo_thumb_b64}`}
                   alt="Meal photo"
-                  className="mb-2 w-36 rounded-lg"
+                  className="mb-2 w-36 rounded-lg border border-white/[0.1]"
                 />
               )}
               <div>{c.content}</div>
               {c.role === "assistant" && (
                 <button
                   onClick={() => speak(c.content, detail.lang_code)}
-                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-white"
                 >
                   <Volume2 className="size-3.5" />
                   Listen
@@ -361,26 +374,26 @@ export function MemberAppView({
           ))}
 
           {thinking && (
-            <div className="inline-flex self-start items-center gap-2 rounded-2xl border bg-card px-4 py-2.5 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" />
+            <div className="inline-flex self-start items-center gap-2 rounded-2xl border border-white/[0.08] bg-[#151519] px-4 py-2.5 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin text-[#F0442B]" />
               Thinking…
             </div>
           )}
 
           {detail.pending_draft && (
-            <Card className="border-foreground/30">
+            <Card className="rounded-2xl border-white/[0.12] bg-[#141419]">
               <CardContent className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">{detail.pending_draft.meal_name}</span>
-                  <Badge variant="outline">
+                  <span className="font-semibold text-white">{detail.pending_draft.meal_name}</span>
+                  <Badge variant="outline" className="border-white/[0.14] text-muted-foreground">
                     {detail.pending_draft.precision_mode === "exact" ? "Exact" : "Estimate"}
                   </Badge>
                 </div>
 
-                <div className="divide-y text-sm">
+                <div className="divide-y divide-white/[0.06] text-sm">
                   {detail.pending_draft.items.map((it, i) => (
                     <div key={i} className="flex justify-between gap-3 py-1.5">
-                      <span>
+                      <span className="text-[#E4E4EC]">
                         {it.name}{" "}
                         <span className="text-xs text-muted-foreground">({it.quantity})</span>
                       </span>
@@ -393,26 +406,30 @@ export function MemberAppView({
 
                 <div className="grid grid-cols-4 gap-2 text-center">
                   {[
-                    { k: "kcal", v: fmt(detail.pending_draft.totals.calories) },
-                    { k: "Protein", v: `${r0(detail.pending_draft.totals.protein_g)}g` },
-                    { k: "Carbs", v: `${r0(detail.pending_draft.totals.carbs_g)}g` },
-                    { k: "Sugar", v: `${r0(detail.pending_draft.totals.sugar_g)}g` },
+                    { k: "kcal", v: fmt(detail.pending_draft.totals.calories), c: "text-[#F5B922]" },
+                    { k: "Protein", v: `${r0(detail.pending_draft.totals.protein_g)}g`, c: "text-[#7C5CFF]" },
+                    { k: "Carbs", v: `${r0(detail.pending_draft.totals.carbs_g)}g`, c: "text-white" },
+                    { k: "Sugar", v: `${r0(detail.pending_draft.totals.sugar_g)}g`, c: "text-[#22C57E]" },
                   ].map((x) => (
-                    <div key={x.k} className="rounded-md bg-muted/60 py-2">
-                      <div className="text-sm font-semibold tabular-nums">{x.v}</div>
+                    <div key={x.k} className="rounded-xl bg-[#1C1C22] py-2">
+                      <div className={`text-sm font-semibold tabular-nums ${x.c}`}>{x.v}</div>
                       <div className="text-[10px] text-muted-foreground">{x.k}</div>
                     </div>
                   ))}
                 </div>
 
                 {detail.pending_draft.follow_up_question && (
-                  <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    <span className="font-medium">Optional:</span>{" "}
+                  <p className="rounded-xl border border-[#F5B922]/25 bg-[#F5B922]/10 px-3 py-2 text-xs text-[#F7CE5B]">
+                    <span className="font-semibold">Optional:</span>{" "}
                     {detail.pending_draft.follow_up_question} Reply below, or log as is.
                   </p>
                 )}
 
-                <Button className="w-full" disabled={confirming} onClick={handleConfirm}>
+                <Button
+                  className="w-full rounded-full bg-[#F0442B] text-white hover:bg-[#DC3A22]"
+                  disabled={confirming}
+                  onClick={handleConfirm}
+                >
                   {confirming ? (
                     <Loader2 className="size-4 animate-spin" />
                   ) : (
@@ -425,18 +442,26 @@ export function MemberAppView({
           )}
 
           {recentWin && (
-            <Alert variant={recentWin.alert ? "destructive" : "default"}>
+            <Alert
+              className={
+                recentWin.alert
+                  ? "rounded-2xl border-[#F0442B]/30 bg-[#F0442B]/12 text-[#F0442B]"
+                  : "rounded-2xl border-[#22C57E]/25 bg-[#22C57E]/10 text-[#22C57E]"
+              }
+            >
               {recentWin.alert ? (
-                <Heart className="size-4" />
+                <Heart className="size-4 text-[#F0442B]" />
               ) : (
-                <CheckCircle2 className="size-4 text-emerald-600" />
+                <CheckCircle2 className="size-4 text-[#22C57E]" />
               )}
-              <AlertTitle>
+              <AlertTitle className="text-white">
                 {recentWin.alert
                   ? "Logged — we let your guardian know"
                   : `Logged. ${recentWin.streak}-day streak!`}
               </AlertTitle>
-              <AlertDescription>
+              <AlertDescription
+                className={recentWin.alert ? "text-[#F7A497]" : "text-[#8CE0B9]"}
+              >
                 {recentWin.mealName}
                 {recentWin.alert
                   ? " · Have a glass of water and take it easy."
@@ -453,20 +478,22 @@ export function MemberAppView({
               Your goals
             </h2>
             {activeGoals.map((c) => (
-              <Card key={c.id} className="py-3.5">
+              <Card key={c.id} className="rounded-2xl border-white/[0.08] bg-[#121215] py-3.5">
                 <CardContent className="space-y-2.5 px-4">
                   <div className="flex items-center justify-between text-sm">
-                    <span className="font-medium">{c.title}</span>
+                    <span className="font-medium text-white">{c.title}</span>
                     <span className="text-xs tabular-nums text-muted-foreground">
                       {c.current_count}/{c.target_count}
                     </span>
                   </div>
                   <Progress
                     value={Math.min(100, (c.current_count / Math.max(c.target_count, 1)) * 100)}
+                    className="h-1.5 bg-white/[0.07] [&_[data-slot=progress-indicator]]:bg-[#7C5CFF]"
                   />
                   <Button
                     variant="outline"
                     size="xs"
+                    className="rounded-full border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.09]"
                     onClick={async () => {
                       const res = await api.progressChallenge(c.id);
                       toast.success(res.status === "completed" ? "Goal complete!" : "Logged +1.");
@@ -485,7 +512,7 @@ export function MemberAppView({
       </main>
 
       {/* Fixed bottom voice-first dock */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 pb-4 pt-3 backdrop-blur">
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-white/[0.08] bg-[#0A0A0C]/92 pb-4 pt-3 backdrop-blur">
         <div className="mx-auto max-w-xl space-y-2.5 px-4 sm:px-5">
           <div className="flex flex-wrap justify-center gap-1.5">
             {DEMO_CHIPS.map((c) => (
@@ -493,7 +520,7 @@ export function MemberAppView({
                 key={c.label}
                 variant="outline"
                 size="xs"
-                className="rounded-full text-muted-foreground"
+                className="rounded-full border-white/[0.09] bg-[#16161B] text-muted-foreground hover:bg-white/[0.08] hover:text-white"
                 onClick={() => sendText(c.text)}
               >
                 {c.label}
@@ -501,7 +528,7 @@ export function MemberAppView({
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-full border bg-card p-1.5 pl-4 shadow-xs">
+          <div className="flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#16161B] p-1.5 pl-4">
             <Input
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -512,7 +539,7 @@ export function MemberAppView({
                 }
               }}
               placeholder="What did you eat?"
-              className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
+              className="border-0 bg-transparent px-0 text-white shadow-none focus-visible:ring-0"
             />
             <input
               ref={fileRef}
@@ -524,7 +551,7 @@ export function MemberAppView({
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 rounded-full"
+              className="shrink-0 rounded-full text-muted-foreground hover:bg-white/[0.08] hover:text-white"
               aria-label="Upload meal photo"
               onClick={() => fileRef.current?.click()}
             >
@@ -533,7 +560,7 @@ export function MemberAppView({
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 rounded-full"
+              className="shrink-0 rounded-full text-muted-foreground hover:bg-white/[0.08] hover:text-white"
               aria-label="Send message"
               onClick={() => sendText(input)}
             >
@@ -541,8 +568,9 @@ export function MemberAppView({
             </Button>
             <Button
               size="icon"
-              variant={recording ? "destructive" : "default"}
-              className={`size-11 shrink-0 rounded-full ${recording ? "animate-pulse" : ""}`}
+              className={`size-11 shrink-0 rounded-full bg-[#F0442B] text-white hover:bg-[#DC3A22] ${
+                recording ? "animate-pulse ring-4 ring-[#F0442B]/30" : ""
+              }`}
               aria-label={recording ? "Stop recording" : "Speak what you ate"}
               onClick={handleMic}
             >
@@ -551,7 +579,7 @@ export function MemberAppView({
           </div>
 
           <p
-            className={`text-center text-xs ${recording ? "font-medium text-red-600" : "text-muted-foreground"}`}
+            className={`text-center text-xs ${recording ? "font-medium text-[#F0442B]" : "text-muted-foreground"}`}
           >
             {micHint}
           </p>

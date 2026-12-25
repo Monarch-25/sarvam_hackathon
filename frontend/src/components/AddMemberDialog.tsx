@@ -88,7 +88,7 @@ export function AddMemberDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="border-white/[0.08] bg-[#131317] sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add a person</DialogTitle>
           <DialogDescription>

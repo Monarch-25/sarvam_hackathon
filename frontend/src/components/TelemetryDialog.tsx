@@ -40,7 +40,7 @@ export function TelemetryDialog({ open, onOpenChange }: TelemetryDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[85vh] overflow-y-auto border-white/[0.08] bg-[#131317] sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Powered by Sarvam AI</DialogTitle>
           <DialogDescription>
@@ -48,7 +48,7 @@ export function TelemetryDialog({ open, onOpenChange }: TelemetryDialogProps) {
           </DialogDescription>
         </DialogHeader>
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p className="text-sm text-[#F0442B]">{error}</p>}
         {!data && !error && <Skeleton className="h-32 w-full" />}
 
         {data && (
@@ -76,7 +76,7 @@ export function TelemetryDialog({ open, onOpenChange }: TelemetryDialogProps) {
                         </TableCell>
                         <TableCell className="text-right">
                           {stat ? (
-                            <span className="text-xs font-medium tabular-nums text-emerald-700">
+                            <span className="text-xs font-medium tabular-nums text-[#22C57E]">
                               {stat.calls} · {stat.avg_latency_ms}ms
                             </span>
                           ) : (
