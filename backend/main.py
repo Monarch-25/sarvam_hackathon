@@ -17,13 +17,10 @@ from backend.database import get_conn, init_db, now_iso, today_str
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
-DIST_DIR = BASE_DIR / "frontend" / "dist"
 
 init_db()
 
 app = FastAPI(title="AaharSaathi — Sarvam Year-End Hackathon", version="1.0.0")
-if (DIST_DIR / "assets").exists():
-    app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -84,8 +81,13 @@ class NudgePayload(BaseModel):
     sender_name: str = "Guardian"
     text: str
     source_lang: str = "en-IN"
+    target_lang: Optional[str] = None
     tone: str = "warm"
     synthesize_voice: bool = True
+
+
+class LanguagePayload(BaseModel):
+    lang_code: str
 
 
 class ChallengePayload(BaseModel):
@@ -96,13 +98,21 @@ class ChallengePayload(BaseModel):
     xp_reward: int = Field(default=100, ge=20, le=500)
 
 
+class TranslatePreviewPayload(BaseModel):
+    text: str
+    source_lang: str = "en-IN"
+    target_lang: str = "hi-IN"
+
+
+class RewardPayload(BaseModel):
+    reason: str = "daily_reward"
+    xp: int = Field(default=5, ge=1, le=50)
+
+
 # ─── Routes ──────────────────────────────────────────────────────────────────
 
 @app.get("/")
 async def index():
-    dist_index = DIST_DIR / "index.html"
-    if dist_index.exists():
-        return FileResponse(str(dist_index))
     return FileResponse(str(STATIC_DIR / "index.html"))
 
 
@@ -327,6 +337,37 @@ async def voice_speak(payload: SpeakPayload):
         raise HTTPException(status_code=502, detail=f"Bulbul TTS error: {exc}")
 
 
+@app.post("/api/translate")
+async def translate_preview(payload: TranslatePreviewPayload):
+    clean = (payload.text or "").strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Text cannot be empty.")
+    try:
+        translated = await sarvam_client.translate_text(clean, payload.source_lang, payload.target_lang)
+        return {
+            "translated_text": translated,
+            "source_lang": payload.source_lang,
+            "target_lang": payload.target_lang,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Mayura translation error: {exc}")
+
+
+@app.post("/api/members/{member_id}/reward")
+async def grant_reward(member_id: int, payload: RewardPayload):
+    conn = get_conn()
+    row = conn.execute("SELECT xp FROM members WHERE id = ?", (member_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Member not found.")
+    new_xp = int(row["xp"]) + int(payload.xp)
+    new_level = 1 + (new_xp // 250)
+    conn.execute("UPDATE members SET xp = ?, level = ? WHERE id = ?", (new_xp, new_level, member_id))
+    conn.commit()
+    conn.close()
+    return {"xp": new_xp, "level": new_level, "xp_gained": int(payload.xp), "reason": payload.reason}
+
+
 @app.post("/api/members/{member_id}/analogies/refresh")
 async def refresh_analogies(member_id: int):
     try:
@@ -362,6 +403,22 @@ async def update_alert_status(alert_id: int, payload: AlertStatusPayload):
     return {"id": alert_id, "status": payload.status}
 
 
+@app.patch("/api/members/{member_id}/language")
+async def update_member_language(member_id: int, payload: LanguagePayload):
+    if payload.lang_code not in SUPPORTED_LANGUAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported language code '{payload.lang_code}'. Choose one of: {', '.join(SUPPORTED_LANGUAGES.keys())}.",
+        )
+    conn = get_conn()
+    cur = conn.execute("UPDATE members SET lang_code = ? WHERE id = ?", (payload.lang_code, member_id))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Member not found.")
+    return nutrition_engine.get_member_summary(member_id)
+
+
 @app.post("/api/circles/{circle_id}/nudges")
 async def send_nudge(circle_id: int, payload: NudgePayload):
     conn = get_conn()
@@ -370,7 +427,7 @@ async def send_nudge(circle_id: int, payload: NudgePayload):
     if not member:
         raise HTTPException(status_code=404, detail="Member not found in circle.")
 
-    target_lang = member["lang_code"]
+    target_lang = payload.target_lang if payload.target_lang in SUPPORTED_LANGUAGES else member["lang_code"]
     try:
         translated_text = await sarvam_client.translate_text(payload.text, payload.source_lang, target_lang)
         audio_b64 = None

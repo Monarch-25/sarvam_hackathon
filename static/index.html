@@ -2,46 +2,98 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AaharSaathi · Care for the people you feed</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#E8F1DC" />
+  <title>AaharSaathi — आहार साथी | Playful Family &amp; Gym Nutrition Care</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Instrument+Sans:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;600&family=Noto+Sans+Kannada:wght@400;600&family=Noto+Sans+Tamil:wght@400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;600;700;800&family=Noto+Sans+Bengali:wght@500;700&family=Noto+Sans+Devanagari:wght@500;600;700&family=Noto+Sans+Gujarati:wght@500;700&family=Noto+Sans+Gurmukhi:wght@500;700&family=Noto+Sans+Kannada:wght@500;700&family=Noto+Sans+Malayalam:wght@500;700&family=Noto+Sans+Oriya:wght@500;700&family=Noto+Sans+Tamil:wght@500;700&family=Noto+Sans+Telugu:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="wordmark"><b>AaharSaathi</b><span>आहार साथी</span></div>
-    <nav class="seg" aria-label="View as">
-      <button data-mode="guardian" class="on">Guardian</button>
-      <button data-mode="trainer">Coach</button>
-      <button data-mode="member">Member app</button>
-    </nav>
-    <div class="topbar-right">
-      <button class="btn sm" id="btnAdd" title="Add someone to this circle">
-        <svg class="i sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> Add person
+  <div class="desktop-backdrop" aria-hidden="true"></div>
+
+  <div id="appShell" class="app-shell">
+    <main id="screenRoot" class="screen-root" tabindex="-1" aria-live="polite">
+      <div class="boot-skeleton">
+        <div class="boot-badge"></div>
+        <div class="boot-line boot-line-lg"></div>
+        <div class="boot-card"></div>
+        <div class="boot-card boot-card-tall"></div>
+      </div>
+    </main>
+
+    <!-- Bottom Navigation: Strictly 3 Tabs + Elevated Center Capture FAB -->
+    <nav id="bottomNav" class="bottom-nav" aria-label="Primary navigation">
+      <button type="button" class="nav-tab is-active" data-tab="today" aria-current="page">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3C7.5 3 4 6.7 4 11.2c0 5 5.2 8.9 7.3 9.7.45.16.95.16 1.4 0C14.8 20.1 20 16.2 20 11.2 20 6.7 16.5 3 12 3z" />
+          <path d="M12 8c-2 2.2-2.6 4.7-1.6 7.1" />
+          <path d="M12 12.2c1.8-.9 3-1.6 4.2-2.5" />
+        </svg>
+        <span class="nav-label">Today</span>
       </button>
+
+      <div class="nav-fab-slot">
+        <button type="button" id="captureFab" class="capture-fab" aria-label="Log a meal with voice or photo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="3" width="6" height="11" rx="3" />
+            <path d="M5 10.5a7 7 0 0 0 14 0" />
+            <path d="M12 17.5V21" />
+            <path d="M9 21h6" />
+          </svg>
+          <span class="fab-camera-dot" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor" width="10" height="10">
+              <path d="M6 2.5h4l.9 1.5H13A1.5 1.5 0 0 1 14.5 5.5v6A1.5 1.5 0 0 1 13 13H3a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 3 4h2.1L6 2.5zM8 6.2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />
+            </svg>
+          </span>
+        </button>
+      </div>
+
+      <button type="button" class="nav-tab" data-tab="insights">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19h16" />
+          <path d="M6 15v4" />
+          <path d="M11 10v9" />
+          <path d="M16 6v13" />
+          <circle cx="16" cy="5" r="1.5" fill="currentColor" stroke="none" />
+        </svg>
+        <span class="nav-label">Insights</span>
+      </button>
+
+      <button type="button" class="nav-tab" data-tab="circle">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="8.5" r="3" />
+          <path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" />
+          <circle cx="17" cy="9.5" r="2.2" />
+          <path d="M16.4 14.5c2.4.2 4.1 1.9 4.1 4.5" />
+        </svg>
+        <span class="nav-label">Circle</span>
+        <span id="circleAlertDot" class="nav-badge-dot" hidden aria-label="Active care alert"></span>
+      </button>
+    </nav>
+
+    <!-- Slide-up Sheet Overlay (Hides bottom nav while active) -->
+    <div id="sheetOverlay" class="sheet-overlay" hidden aria-hidden="true">
+      <div class="sheet-backdrop" data-close-sheet="true"></div>
+      <div id="sheetPanel" class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+        <div class="sheet-grabber-wrap">
+          <span class="sheet-grabber" aria-hidden="true"></span>
+        </div>
+        <div id="sheetContent" class="sheet-content"></div>
+      </div>
     </div>
-  </header>
 
-  <main id="root"></main>
+    <!-- Pure CSS/SVG Celebration Burst Layer -->
+    <div id="celebrationLayer" class="celebration-layer" aria-hidden="true"></div>
 
-  <footer class="footer" id="footer">
-    <span>Educational nutrition guidance, not medical advice.</span>
-    <button id="btnTelemetry"><span class="live-dot"></span><span id="telText">Powered by Sarvam AI · 6 models</span></button>
-  </footer>
+    <!-- Warm Toast Stack -->
+    <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
+  </div>
 
-  <!-- Member drawer -->
-  <div class="scrim" id="scrim"></div>
-  <aside class="drawer" id="drawer" aria-label="Member details" aria-hidden="true"></aside>
-
-  <!-- Modal (add person / telemetry) -->
-  <div class="modal-scrim" id="modalScrim"><div class="modal" id="modal" role="dialog"></div></div>
-
-  <div class="toasts" id="toasts" aria-live="polite"></div>
-
-  <script src="/static/audio.js"></script>
-  <script src="/static/visualizations.js"></script>
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/js/app.js?v=5"></script>
 </body>
 </html>

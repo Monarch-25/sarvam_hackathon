@@ -1018,7 +1018,7 @@ async def generate_supplements_advice(member_id: int) -> dict[str, Any]:
         f"Conditions: {summary['conditions'] or 'None'}. Goal: {summary['goal']}.\n"
         f"Targets: {summary['targets']['calories']} kcal, {summary['targets']['protein_g']}g protein, {summary['targets']['fiber_g']}g fiber, max {summary['targets']['sugar_g']}g sugar.\n"
         f"7-day averages: {avg_cal} kcal, {avg_prot}g protein, {avg_fib}g fiber, {avg_sug}g sugar.\n"
-        "Return ONLY valid JSON with key `recommendations` containing 3 to 4 practical items:\n"
+        "Return ONLY valid JSON with key `recommendations` containing 3 to 4 practical items. Keep each field concise (under 18 words) so all 3-4 JSON objects complete cleanly:\n"
         "{\n"
         '  "recommendations": [\n'
         '    {"name": "...", "priority": "high|medium|low", "why_needed": "...", "food_first_indian_option": "...", "timing_tip": "...", "caution_note": "..."}\n'
@@ -1031,7 +1031,7 @@ async def generate_supplements_advice(member_id: int) -> dict[str, Any]:
             {"role": "user", "content": prompt},
         ],
         model="sarvam-105b-conversations",
-        max_tokens=850,
+        max_tokens=1400,
         temperature=0.25,
         summary_label=f"supplements ({summary['name']})",
     )
